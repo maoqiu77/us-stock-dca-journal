@@ -5,6 +5,8 @@ import hashlib
 import json
 import sqlite3
 import math
+import secrets
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import HTTPException
@@ -64,6 +66,8 @@ def _read(connection) -> dict:
 
 
 def read_ledger() -> dict:
+    if database.use_cloud_db():
+        return _read_cloud_ledger()
     try:
         database.init_db()
         with database.connect() as connection:
@@ -82,6 +86,8 @@ def write_ledger(state: dict, expected_revision: str, operation_id: str, *, migr
     except (TypeError, ValueError) as exc:
         raise HTTPException(422, "账本包含无效数值。") from exc
     digest = hashlib.sha256((expected_revision + "\n" + encoded).encode()).hexdigest()
+    if database.use_cloud_db():
+        return _write_cloud_ledger(state, expected_revision, operation_id, digest, migration=migration)
     database.init_db()
     with database.connect() as connection:
         connection.execute("begin immediate")
@@ -106,8 +112,104 @@ def write_ledger(state: dict, expected_revision: str, operation_id: str, *, migr
 
 
 def read_receipt(operation_id: str) -> dict:
+    if database.use_cloud_db():
+        from app.core.auth import get_active_user_id
+        from app.core.db.engine import get_engine
+
+        with get_engine().connect() as db:
+            row = _cloud_receipt(db, get_active_user_id(), operation_id)
+        return {"status": "committed", **json.loads(row.response)} if row else {"status": "unknown", "operationId": operation_id}
     database.init_db()
     with database.connect() as connection:
         row = connection.execute("select response from ledger_receipts where operation_id=?", (operation_id,)).fetchone()
     # Not found does not prove a timed-out request will never commit.
     return {"status": "committed", **json.loads(row[0])} if row else {"status": "unknown", "operationId": operation_id}
+
+
+
+def cloud_stamp() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def cloud_lock_revision(db, user_id: str) -> str:
+    from sqlalchemy import select
+    from app.core.db.models import LedgerRevision
+
+    table = LedgerRevision.__table__
+    seed = database.cloud_insert(db, table).values(
+        user_id=user_id, revision=secrets.token_hex(16), updated_at=cloud_stamp(),
+    )
+    # On SQLite the first write serializes the read and any subsequent write.
+    db.execute(seed.on_conflict_do_nothing(index_elements=[table.c.user_id]))
+    statement = select(table.c.revision).where(table.c.user_id == user_id)
+    return db.execute(statement.with_for_update()).scalar_one()
+
+
+def cloud_bump_revision(db, user_id: str) -> str:
+    from sqlalchemy import update
+    from app.core.db.models import LedgerRevision
+
+    revision = secrets.token_hex(16)
+    db.execute(update(LedgerRevision).where(LedgerRevision.user_id == user_id).values(
+        revision=revision, updated_at=cloud_stamp(),
+    ))
+    return revision
+
+
+def _cloud_state(db, user_id: str) -> dict:
+    from sqlalchemy import select
+    from app.core.db.models import AppState
+
+    payload = db.scalar(select(AppState.payload).where(AppState.user_id == user_id, AppState.key == APP_STATE_KEY))
+    return decode_state(payload) if payload is not None else sanitize_trading_state(DEFAULT_TRADING_DATA)
+
+
+def _read_cloud_ledger() -> dict:
+    from app.core.auth import get_active_user_id
+    from app.core.db.engine import get_engine
+
+    user_id = get_active_user_id()
+    with get_engine().begin() as db:
+        revision = cloud_lock_revision(db, user_id)
+        return {"state": _cloud_state(db, user_id), "revision": revision}
+
+
+def _cloud_receipt(db, user_id: str, operation_id: str):
+    from sqlalchemy import select
+    from app.core.db.models import LedgerReceipt
+
+    return db.execute(select(LedgerReceipt.request_digest, LedgerReceipt.response).where(
+        LedgerReceipt.user_id == user_id, LedgerReceipt.operation_id == operation_id,
+    )).one_or_none()
+
+
+def _write_cloud_ledger(state: dict, expected_revision: str, operation_id: str, digest: str, *, migration: bool) -> dict:
+    from sqlalchemy import insert
+    from app.core.auth import get_active_user_id
+    from app.core.db.engine import get_engine
+    from app.core.db.models import LedgerReceipt
+    from .position_checkpoints import validate_transition
+
+    user_id = get_active_user_id()
+    with get_engine().begin() as db:
+        revision = cloud_lock_revision(db, user_id)
+        receipt = _cloud_receipt(db, user_id, operation_id)
+        if receipt is not None:
+            if receipt.request_digest != digest:
+                raise HTTPException(409, "同一操作 ID 对应不同内容，禁止重放。")
+            return json.loads(receipt.response)
+        if revision != expected_revision:
+            raise HTTPException(409, "账本已被另一窗口修改，请比较两个候选版本后再保存。")
+        sanitized = sanitize_trading_state(state)
+        try:
+            validate_transition(_cloud_state(db, user_id), sanitized, expected_revision, migration=migration)
+        except (ValueError, KeyError, TypeError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        stamp = cloud_stamp()
+        database.cloud_write_state(db, user_id, APP_STATE_KEY, json.dumps(sanitized, ensure_ascii=False, allow_nan=False), stamp)
+        result = {"state": sanitized, "revision": cloud_bump_revision(db, user_id), "operationId": operation_id}
+        db.execute(insert(LedgerReceipt.__table__).values(
+            user_id=user_id, operation_id=operation_id, request_digest=digest,
+            response=json.dumps(result, ensure_ascii=False), created_at=stamp,
+        ))
+        return result

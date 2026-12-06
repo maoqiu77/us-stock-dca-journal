@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
+from app.core import database
 from app.modules.ai_settings import IncompleteCompletionError, load_ai_settings
 from ..service import model_fingerprint
 from ..store import JournalStore, digest
@@ -29,6 +30,8 @@ class JournalAgentManager:
         self._owned = None
 
     def start(self):
+        if database.use_cloud_db():
+            return  # Cloud execution will be supplied by the dedicated worker.
         with self._lock:
             if self._thread and self._thread.is_alive():
                 return

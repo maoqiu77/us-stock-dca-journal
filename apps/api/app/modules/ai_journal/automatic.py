@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from app.modules.trading_data import load_trading_state, derive_positions
 from app.modules.privacy_policy import ensure_ai_inference_allowed
-from .context import available_positions, private_context
+from .context import available_positions, instrument_keys, private_context
 from .store import fail, digest
 from .agent.memory import ALIASES, candidates
 
@@ -50,8 +50,7 @@ def position_signature(state):
 
 
 def conversation_targets(board, request):
-    with board.store._connect() as db:
-        keys = [row[0] for row in db.execute('select key from board_instruments')]
+    keys = instrument_keys(board.store)
     matches = {}
     question = request.question.upper()
     for key in keys:

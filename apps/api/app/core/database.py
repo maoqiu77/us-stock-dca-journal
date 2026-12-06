@@ -5,13 +5,20 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from app.core import settings
 from app.core.settings import DB_PATH, TEMPLATE_HOME
 
 
 CURRENT_DB_SCHEMA_VERSION = 9
 
 
+def use_cloud_db() -> bool:
+    return settings.is_cloud_mode()
+
+
 def connect() -> sqlite3.Connection:
+    if use_cloud_db():
+        raise RuntimeError("Local SQLite connections are unavailable in cloud mode")
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(DB_PATH)
     connection.row_factory = sqlite3.Row
@@ -19,6 +26,11 @@ def connect() -> sqlite3.Connection:
 
 
 def init_db() -> None:
+    if use_cloud_db():
+        from app.core.db.engine import init_cloud_db
+
+        init_cloud_db()
+        return
     with connect() as connection:
         from app.modules.ai_journal.migration import backup_before_upgrade
         backup_before_upgrade(connection)
@@ -211,6 +223,8 @@ def seed_watchlist(connection: sqlite3.Connection, template_path: Path) -> None:
 
 
 def get_watchlist() -> list[dict[str, Any]]:
+    if use_cloud_db():
+        return _cloud_watchlist()
     init_db()
     with connect() as connection:
         rows = connection.execute(
@@ -224,6 +238,14 @@ def get_watchlist() -> list[dict[str, Any]]:
 
 
 def get_state_payload(key: str) -> str | None:
+    if use_cloud_db():
+        from sqlalchemy import select
+        from app.core.auth import get_active_user_id
+        from app.core.db.engine import get_engine
+        from app.core.db.models import AppState
+
+        with get_engine().connect() as db:
+            return db.scalar(select(AppState.payload).where(AppState.user_id == get_active_user_id(), AppState.key == key))
     init_db()
     with connect() as connection:
         row = connection.execute(
@@ -234,6 +256,9 @@ def get_state_payload(key: str) -> str | None:
 
 
 def set_state_payload(key: str, payload: str) -> None:
+    if use_cloud_db():
+        _cloud_mutate_state(key, payload)
+        return
     init_db()
     with connect() as connection:
         connection.execute(
@@ -249,6 +274,75 @@ def set_state_payload(key: str, payload: str) -> None:
 
 
 def delete_state_payload(key: str) -> None:
+    if use_cloud_db():
+        _cloud_mutate_state(key, None)
+        return
     init_db()
     with connect() as connection:
         connection.execute("delete from app_state where key = ?", (key,))
+
+
+
+def _cloud_watchlist() -> list[dict[str, Any]]:
+    from sqlalchemy import select
+    from app.core.auth import get_active_user_id
+    from app.core.db.engine import get_engine
+    from app.core.db.models import Watchlist
+
+    user_id = get_active_user_id()
+    table = Watchlist.__table__
+    statement = select(table.c.ticker, table.c.name, table.c.market).where(
+        table.c.user_id == user_id
+    ).order_by(table.c.sort_order, table.c.ticker)
+    with get_engine().begin() as db:
+        rows = db.execute(statement).mappings().all()
+        template = TEMPLATE_HOME / "watchlist.example.json"
+        if not rows and template.is_file():
+            for index, item in enumerate(json.loads(template.read_text(encoding="utf-8"))):
+                mutation = cloud_insert(db, table).values(
+                    user_id=user_id, ticker=item["ticker"].upper(), name=item["name"],
+                    market=item.get("market", "UNKNOWN"), sort_order=index,
+                )
+                db.execute(mutation.on_conflict_do_nothing(index_elements=[table.c.user_id, table.c.ticker]))
+            rows = db.execute(statement).mappings().all()
+    return [dict(row) for row in rows]
+
+
+def cloud_insert(db, table):
+    if db.dialect.name == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert
+    else:
+        from sqlalchemy.dialects.sqlite import insert
+    return insert(table)
+
+
+def cloud_write_state(db, user_id: str, key: str, payload: str, stamp: str) -> None:
+    from app.core.db.models import AppState
+
+    if key in {"ai_settings_v1", "research_settings_v1"}:
+        raise RuntimeError("Legacy credential settings cannot be persisted in the cloud schema")
+    table = AppState.__table__
+    mutation = cloud_insert(db, table).values(user_id=user_id, key=key, payload=payload, updated_at=stamp)
+    db.execute(mutation.on_conflict_do_update(
+        index_elements=[table.c.user_id, table.c.key], set_={"payload": payload, "updated_at": stamp},
+    ))
+
+
+def _cloud_mutate_state(key: str, payload: str | None) -> None:
+    from sqlalchemy import delete
+    from app.core.auth import get_active_user_id
+    from app.core.db.engine import get_engine
+    from app.core.db.models import AppState
+    from app.modules.ledger_store import cloud_bump_revision, cloud_lock_revision, cloud_stamp
+    from app.modules.trading_data import APP_STATE_KEY
+
+    user_id = get_active_user_id()
+    with get_engine().begin() as db:
+        if key == APP_STATE_KEY:
+            cloud_lock_revision(db, user_id)
+        if payload is None:
+            db.execute(delete(AppState).where(AppState.user_id == user_id, AppState.key == key))
+        else:
+            cloud_write_state(db, user_id, key, payload, cloud_stamp())
+        if key == APP_STATE_KEY:
+            cloud_bump_revision(db, user_id)

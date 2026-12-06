@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Literal
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
@@ -20,3 +21,48 @@ TEMPLATE_HOME = resolve_project_path(
 )
 DB_PATH = resolve_project_path(os.getenv("STOCK_APP_DB_PATH", "storage/local/app.db"))
 MARKET_PROVIDER = os.getenv("STOCK_APP_MARKET_PROVIDER", "yfinance")
+LOCAL_DEFAULT_USER_ID = "local-default"
+LOCAL_DEFAULT_USER_EMAIL = "local@localhost"
+
+
+def get_app_mode() -> Literal["local", "cloud"]:
+    mode = os.getenv("APP_MODE", "local").strip().lower()
+    if mode in ("local", "cloud"):
+        return mode
+    raise ValueError("APP_MODE must be local or cloud")
+
+
+def is_cloud_mode() -> bool:
+    return get_app_mode() == "cloud"
+
+
+def get_database_url() -> str:
+    if not is_cloud_mode():
+        return f"sqlite:///{DB_PATH}"
+    url = os.getenv("DATABASE_URL", "").strip()
+    if not url:
+        raise RuntimeError("APP_MODE=cloud requires DATABASE_URL")
+    return url
+
+
+def get_cors_origins() -> list[str]:
+    origins = [] if is_cloud_mode() else [
+        f"http://{host}:{port}" for host in ("localhost", "127.0.0.1") for port in (3000, 3001)
+    ]
+    origins.extend(origin.strip() for origin in os.getenv("CORS_ALLOW_ORIGINS", "").split(",") if origin.strip())
+    domain = os.getenv("APP_DOMAIN", "").strip()
+    if domain:
+        origins.append(f"https://{domain}")
+    return list(dict.fromkeys(origins))
+
+
+def get_firebase_project_id() -> str:
+    return os.getenv("FIREBASE_PROJECT_ID", "").strip()
+
+
+def get_firebase_credentials_json() -> str:
+    return os.getenv("FIREBASE_CREDENTIALS_JSON", "").strip()
+
+
+def get_firebase_credentials_path() -> str:
+    return os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "").strip()

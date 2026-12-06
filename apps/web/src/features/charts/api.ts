@@ -1,7 +1,9 @@
+import { authorizedFetch } from "../auth/auth-client.ts";
+import { IS_CLOUD_MODE } from "../../lib/app-mode.ts";
 import { TIMEFRAMES, type ChartResponse, type Quote, type TimeframeKey, type WatchlistItem } from "@/features/charts/types";
 import { buildQuotesPath } from "@/features/charts/quote-path";
 
-const API_BASE_URL =
+const API_BASE_URL = IS_CLOUD_MODE ? "" :
   process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ??
   "";
 
@@ -10,7 +12,7 @@ type ApiList<T> = {
 };
 
 async function requestJson<T>(path: string): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`);
+  const response = await authorizedFetch(`${API_BASE_URL}${path}`);
   if (!response.ok) {
     throw new Error(`API ${response.status}: ${path}`);
   }

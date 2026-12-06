@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-from typing import Optional
+from typing import Literal, Optional
 
-from fastapi import FastAPI, Query, HTTPException, Body
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api_models import (
@@ -16,7 +18,9 @@ from app.api_models import (
     ResearchSettingsUpdateRequest,
     TradingStateRequest,
     UpdateStartRequest,
+    UserDataImportRequest,
 )
+from app.core.auth import get_active_user, get_current_user, require_cloud_byok_ready, require_local_mode
 from app.core.database import init_db
 from app.modules.ai_advice import (
     create_ai_chat_reply,
@@ -61,7 +65,7 @@ from app.modules.ai_journal.agent.manager import journal_agent_manager
 from app.modules.ledger_store import read_ledger, write_ledger, read_receipt
 from app.modules.local_backup import runtime_lock, create_backup
 from app.core import settings
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 import uuid
 
 
@@ -69,25 +73,34 @@ app = FastAPI(title="Stock Trading Platform API", version=get_runtime_info().ver
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        "http://localhost:3001",
-        "http://127.0.0.1:3001",
-    ],
+    allow_origins=settings.get_cors_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
-app.include_router(market_board_router)
-app.include_router(ai_journal_router)
-app.include_router(user_records_router)
+authorized = [Depends(get_current_user)]
+local_only = [*authorized, Depends(require_local_mode)]
+with_byok = [*authorized, Depends(require_cloud_byok_ready)]
+app.include_router(market_board_router, dependencies=authorized)
+app.include_router(ai_journal_router, dependencies=authorized)
+app.include_router(user_records_router, dependencies=authorized)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, error: RequestValidationError) -> Response:
+    if settings.is_cloud_mode():
+        return JSONResponse(status_code=422, content={"detail": "请求参数格式有误。"})
+    return await request_validation_exception_handler(request, error)
+
 _runtime_lock = None
 
 
 @app.on_event("startup")
 def on_startup() -> None:
     global _runtime_lock
+    if settings.is_cloud_mode():
+        init_db()
+        return
     _runtime_lock = runtime_lock(settings.DATA_HOME.resolve())
     _runtime_lock.__enter__()
     init_db()
@@ -97,13 +110,15 @@ def on_startup() -> None:
 
 @app.on_event("shutdown")
 def on_shutdown() -> None:
+    if settings.is_cloud_mode():
+        return
     quant_analysis_manager.stop()
     journal_agent_manager.stop()
     # Hold until process exit: in-flight worker threads may outlive stop()'s
     # bounded join. Offline restoration requires the API process fully stopped.
 
 
-@app.post("/api/local-backup")
+@app.post("/api/local-backup", dependencies=local_only)
 def download_local_backup(payload: Optional[dict] = Body(default=None)):
     path = settings.DATA_HOME / "backups" / ("local-" + uuid.uuid4().hex + ".zip")
     try:
@@ -120,27 +135,65 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.get("/api/update/check")
+@app.get("/api/health")
+def api_health() -> dict[str, str]:
+    return {"status": "ok", "mode": settings.get_app_mode()}
+
+
+@app.get("/api/meta")
+def meta() -> dict[str, object]:
+    return {"mode": settings.get_app_mode(), "version": app.version, "authRequired": settings.is_cloud_mode()}
+
+
+@app.get("/api/me", dependencies=authorized)
+def me() -> dict[str, str]:
+    user = get_active_user()
+    return {"id": user.id, "email": user.email, "displayName": user.display_name, "mode": settings.get_app_mode()}
+
+
+@app.get("/api/user-data/export", dependencies=authorized)
+def export_user_data(format: Literal["json", "csv"] = Query(default="json")) -> Response:
+    from app.modules.user_export import export_user_data_json, export_user_trades_csv
+
+    if format == "csv":
+        return Response(export_user_trades_csv(), media_type="text/csv", headers={
+            "Content-Disposition": 'attachment; filename="trades-export.csv"',
+            "Cache-Control": "no-store",
+        })
+    return JSONResponse(export_user_data_json(), headers={
+        "Content-Disposition": 'attachment; filename="user-export.json"',
+        "Cache-Control": "no-store",
+    })
+
+
+@app.post("/api/user-data/import", dependencies=authorized)
+def import_user_data_endpoint(payload: UserDataImportRequest) -> dict:
+    from app.modules.user_export import import_user_data
+
+    return import_user_data(payload.model_dump(exclude_none=True))
+
+
+@app.get("/api/update/check", dependencies=local_only)
 def update_check() -> dict[str, object]:
     return check_for_update()
 
 
-@app.get("/api/update/status")
+@app.get("/api/update/status", dependencies=local_only)
 def update_status() -> dict[str, object]:
     return get_update_status()
 
 
-@app.post("/api/update/start")
+@app.post("/api/update/start", dependencies=local_only)
 def update_start(payload: UpdateStartRequest) -> dict[str, object]:
     return start_update(payload.localStorageSnapshot)
 
 
-@app.get("/api/watchlist")
+@app.get("/api/watchlist", dependencies=authorized)
 def watchlist() -> dict[str, object]:
     return {"items": get_effective_watchlist()}
 
 
-@app.get("/api/quotes")
+@app.get("/api/quotes", dependencies=authorized)
 def quotes(
     ticker: list[str] = Query(default=[]),
     refresh: bool = Query(default=False),
@@ -167,7 +220,7 @@ def quotes(
     return {"items": get_quotes(symbols, force_refresh=refresh)}
 
 
-@app.get("/api/charts/{ticker}")
+@app.get("/api/charts/{ticker}", dependencies=authorized)
 def chart(
     ticker: str,
     range_: str = Query(default="1y", alias="range"),
@@ -177,7 +230,7 @@ def chart(
     return get_chart(ticker, range_, interval, force_refresh=refresh)
 
 
-@app.get("/api/trading-state")
+@app.get("/api/trading-state", dependencies=authorized)
 def trading_state() -> dict[str, object]:
     result = read_ledger()
     state = result["state"]
@@ -190,7 +243,7 @@ def trading_state() -> dict[str, object]:
     }
 
 
-@app.put("/api/trading-state")
+@app.put("/api/trading-state", dependencies=authorized)
 def update_trading_state(payload: TradingStateRequest) -> dict[str, object]:
     data = payload.model_dump(mode="python")
     if not isinstance(data.get("state"), dict):
@@ -206,28 +259,28 @@ def update_trading_state(payload: TradingStateRequest) -> dict[str, object]:
     }
 
 
-@app.post("/api/trading-state/reset")
+@app.post("/api/trading-state/reset", dependencies=authorized)
 def reset_state() -> dict[str, object]:
     raise HTTPException(428, "无版本重置已停用；请先备份，再通过带版本的保存操作明确替换账本。")
 
 
-@app.get("/api/trading-state/receipts/{operation_id}")
+@app.get("/api/trading-state/receipts/{operation_id}", dependencies=authorized)
 def trading_receipt(operation_id: str) -> dict:
     return read_receipt(operation_id)
 
 
-@app.get("/api/trading-state/migration-preview")
+@app.get("/api/trading-state/migration-preview", dependencies=authorized)
 def legacy_migration_preview() -> dict:
     current = read_ledger()
     return preview_legacy_migration(current["state"], current["revision"])
 
 
-@app.get("/api/signals")
+@app.get("/api/signals", dependencies=authorized)
 def signals() -> dict[str, object]:
     return {"items": get_signal_rows()}
 
 
-@app.get("/api/backtests/{ticker}")
+@app.get("/api/backtests/{ticker}", dependencies=authorized)
 def backtest(
     ticker: str,
     initial_cash: Optional[float] = Query(default=None, alias="initialCash"),
@@ -236,57 +289,57 @@ def backtest(
     return get_backtest_result(ticker, initial_cash=initial_cash, range_=range_)
 
 
-@app.get("/api/ai-advice")
+@app.get("/api/ai-advice", dependencies=authorized)
 def ai_advice(date: Optional[str] = Query(default=None)) -> dict[str, object]:
     return get_ai_advice_calendar(date)
 
 
-@app.post("/api/ai-advice/draft")
+@app.post("/api/ai-advice/draft", dependencies=authorized)
 def create_ai_advice_draft(payload: AiAdviceBriefRequest) -> dict[str, object]:
     return create_local_ai_advice_draft(payload.brief)
 
 
-@app.post("/api/ai-advice/generate")
+@app.post("/api/ai-advice/generate", dependencies=with_byok)
 def generate_ai_advice(payload: AiAdviceBriefRequest) -> dict[str, object]:
     return create_external_ai_advice(payload.brief)
 
 
-@app.post("/api/ai-advice/chat")
+@app.post("/api/ai-advice/chat", dependencies=with_byok)
 def ai_advice_chat(payload: AiAdviceChatRequest) -> dict[str, object]:
     return create_ai_chat_reply(payload.prompt)
 
 
-@app.post("/api/ai-advice/chat/clear")
+@app.post("/api/ai-advice/chat/clear", dependencies=authorized)
 def clear_ai_advice_chat() -> dict[str, object]:
     return clear_today_ai_advice_chat()
 
 
-@app.post("/api/position-import/recognize")
+@app.post("/api/position-import/recognize", dependencies=with_byok)
 def position_import_recognize(payload: PositionScreenshotRequest) -> dict[str, object]:
     return recognize_position_screenshot(payload.imageDataUrl, payload.mode)
 
 
-@app.get("/api/ai-settings")
+@app.get("/api/ai-settings", dependencies=authorized)
 def ai_settings() -> dict[str, object]:
     return get_ai_settings_public()
 
 
-@app.put("/api/ai-settings")
+@app.put("/api/ai-settings", dependencies=with_byok)
 def put_ai_settings(payload: AiSettingsUpdateRequest) -> dict[str, object]:
     return update_ai_settings(payload.model_dump(exclude_none=True))
 
 
-@app.post("/api/ai-settings/test")
+@app.post("/api/ai-settings/test", dependencies=with_byok)
 def test_ai_settings(payload: AiSettingsTestRequest) -> dict[str, object]:
     return test_ai_settings_connection(payload.model_dump(exclude_none=True))
 
 
-@app.post("/api/quant-analysis/runs")
+@app.post("/api/quant-analysis/runs", dependencies=with_byok)
 def create_quant_analysis_run(payload: QuantAnalysisRunRequest) -> dict[str, object]:
     return quant_analysis_manager.submit(payload)
 
 
-@app.get("/api/quant-analysis/runs")
+@app.get("/api/quant-analysis/runs", dependencies=authorized)
 def quant_analysis_runs(
     ticker: Optional[str] = Query(default=None),
     date: Optional[str] = Query(default=None),
@@ -301,41 +354,41 @@ def quant_analysis_runs(
     }
 
 
-@app.get("/api/quant-analysis/runs/{run_id}")
+@app.get("/api/quant-analysis/runs/{run_id}", dependencies=authorized)
 def quant_analysis_run(run_id: str) -> dict[str, object]:
     return quant_analysis_manager.get(run_id)
 
 
-@app.delete("/api/quant-analysis/runs/{run_id}")
+@app.delete("/api/quant-analysis/runs/{run_id}", dependencies=authorized)
 def delete_quant_analysis_run(run_id: str) -> dict[str, object]:
     return quant_analysis_manager.delete(run_id)
 
 
-@app.post("/api/quant-analysis/runs/{run_id}/cancel")
+@app.post("/api/quant-analysis/runs/{run_id}/cancel", dependencies=authorized)
 def cancel_quant_analysis_run(run_id: str) -> dict[str, object]:
     return quant_analysis_manager.cancel(run_id)
 
 
-@app.post("/api/quant-analysis/runs/{run_id}/resume")
+@app.post("/api/quant-analysis/runs/{run_id}/resume", dependencies=with_byok)
 def resume_quant_analysis_run(run_id: str) -> dict[str, object]:
     return quant_analysis_manager.resume(run_id)
 
 
-@app.post("/api/quant-analysis/runs/{run_id}/reflection")
+@app.post("/api/quant-analysis/runs/{run_id}/reflection", dependencies=with_byok)
 def reflect_quant_analysis_run(run_id: str) -> dict[str, object]:
     return quant_analysis_manager.reflect(run_id)
 
 
-@app.get("/api/research-settings")
+@app.get("/api/research-settings", dependencies=authorized)
 def research_settings() -> dict[str, object]:
     return get_research_settings_public()
 
 
-@app.put("/api/research-settings")
+@app.put("/api/research-settings", dependencies=with_byok)
 def put_research_settings(payload: ResearchSettingsUpdateRequest) -> dict[str, object]:
     return update_research_settings(payload.model_dump(exclude_none=True))
 
 
-@app.post("/api/research-settings/fred/test")
+@app.post("/api/research-settings/fred/test", dependencies=with_byok)
 def test_research_fred(payload: ResearchSettingsTestRequest) -> dict[str, object]:
     return test_fred_connection(payload.model_dump(exclude_none=True))

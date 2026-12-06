@@ -1,13 +1,15 @@
+import { authorizedFetch } from "../auth/auth-client.ts";
+import { IS_CLOUD_MODE } from "../../lib/app-mode.ts";
 import {
   sanitizeTradingData,
   type DerivedPosition,
   type TradingDataState,
 } from "@/features/platform/trading-data";
 
-const API_BASE_URL =
+const API_BASE_URL = IS_CLOUD_MODE ? "" :
   process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ??
   "";
-const AI_REQUEST_BASE_URL =
+const AI_REQUEST_BASE_URL = IS_CLOUD_MODE ? API_BASE_URL :
   process.env.NEXT_PUBLIC_AI_API_BASE_URL?.replace(/\/$/, "") ??
   process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ??
   "http://127.0.0.1:8000";
@@ -255,7 +257,7 @@ async function requestJson<T>(
   init?: RequestInit,
   baseUrl = API_BASE_URL
 ): Promise<T> {
-  const response = await fetch(`${baseUrl}${path}`, {
+  const response = await authorizedFetch(`${baseUrl}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
@@ -307,7 +309,7 @@ export async function downloadLocalBackup() {
     const value = localStorage.getItem(key);
     if (value !== null) browserPreferences[key] = value;
   }
-  const response = await fetch(`${API_BASE_URL}/api/local-backup`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ browserPreferences }) });
+  const response = await authorizedFetch(`${API_BASE_URL}/api/local-backup`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ browserPreferences }) });
   if (!response.ok) throw new Error("备份未通过校验，请保留原库并查看恢复说明。");
   return response.blob();
 }
@@ -432,6 +434,26 @@ export async function startSoftwareUpdate(
   payload: UpdateStartInput
 ): Promise<UpdateStatusResponse> {
   return requestJson<UpdateStatusResponse>("/api/update/start", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+async function downloadUserExport(format: "json" | "csv"): Promise<Blob> {
+  const response = await authorizedFetch(`${API_BASE_URL}/api/user-data/export?format=${format}`);
+  if (!response.ok) throw new ApiError(response.status, "个人数据导出失败，请重试。");
+  return response.blob();
+}
+
+export const exportUserDataJson = () => downloadUserExport("json");
+export const exportUserTradesCsv = () => downloadUserExport("csv");
+
+export type UserDataImport =
+  | { format: "us-stock-dca-user-export-v1"; tradingState: unknown }
+  | { format: "trades-csv-v1"; csvText: string; mode: "append" | "replace" };
+
+export function importUserData(payload: UserDataImport) {
+  return requestJson<{ state: TradingDataState; revision: string }>("/api/user-data/import", {
     method: "POST",
     body: JSON.stringify(payload),
   });

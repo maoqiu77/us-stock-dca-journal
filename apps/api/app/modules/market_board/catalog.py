@@ -5,6 +5,9 @@ from urllib.parse import urlencode
 import os
 import sys
 import json, re
+
+from app.core import database
+
 from .models import AssetType, Instrument, Market, Segment
 from .http import PublicHttp
 from .cache import cache_key,cache_window
@@ -26,9 +29,10 @@ class InstrumentCatalog:
         self.store=store
         self.http=http or PublicHttp()
         self.defaults=default_instruments()
-        self.store.save_instruments([item for items in self.defaults.values() for item in items])
-        self.store.ensure_initialized(self.defaults)
-        self._expand_legacy_defaults()
+        if not database.use_cloud_db():
+            self.store.save_instruments([item for items in self.defaults.values() for item in items])
+            self.store.ensure_initialized(self.defaults)
+            self._expand_legacy_defaults()
 
     def _expand_legacy_defaults(self):
         """Upgrade only the untouched original seed; never replace a user's edits."""

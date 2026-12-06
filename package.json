@@ -10,6 +10,8 @@
     "apps/ai-gateway"
   ],
   "scripts": {
+    "setup:api:cloud": "python3.12 -m venv storage/local/cloud-dev-venv && storage/local/cloud-dev-venv/bin/python -m pip install -r apps/api/requirements-cloud.txt",
+    "test:api:cloud": "storage/local/cloud-dev-venv/bin/python scripts/test_api_cloud.py",
     "setup:api": "python3.12 -m venv storage/local/base-dev-venv && storage/local/base-dev-venv/bin/python -m pip install -r apps/api/requirements.txt",
     "dev": "npm run dev:api",
     "dev:web": "npm --prefix apps/web run dev",

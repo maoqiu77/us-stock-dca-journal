@@ -1,8 +1,10 @@
+import { authorizedFetch } from "../auth/auth-client.ts";
+import { IS_CLOUD_MODE } from "../../lib/app-mode.ts";
 import type { BoardResponse, DetailResponse, Instrument, Segment, Selection, Series } from "./types";
 
-const base = (process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/$/, "");
+const base = IS_CLOUD_MODE ? "" : (process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/$/, "");
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${base}${path}`, init);
+  const response = await authorizedFetch(`${base}${path}`, init);
   if (!response.ok) throw new Error(response.status === 409 ? "自选已在其他页面修改，请重试（409）" : `看板请求失败（${response.status}），请重试`);
   return (await response.json()) as T;
 }

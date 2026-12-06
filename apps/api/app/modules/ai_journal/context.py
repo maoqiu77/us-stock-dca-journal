@@ -39,12 +39,19 @@ def market_facts(board, key):
     return facts, missing
 
 
+def instrument_keys(store):
+    if hasattr(store, 'list_instrument_keys'):
+        return store.list_instrument_keys()
+    # Existing local fixtures provide an in-memory SQL store.
+    with store._connect() as db:
+        return [row[0] for row in db.execute('select key from board_instruments')]
+
+
 def available_positions(board, state):
     base_currency = state.get('account', {}).get('baseCurrency')
     rows, excluded = [], []
     # Only consult the local verified directory: no guessed exchange or suffix.
-    with board.store._connect() as db:
-        keys = [row[0] for row in db.execute('select key from board_instruments')]
+    keys = instrument_keys(board.store)
     instruments = [board.catalog.resolve(key) for key in keys]
     for position in derive_positions(state):
         if position['shares'] <= 0:
@@ -77,22 +84,21 @@ def private_context(store, board, request, *, state=None):
         if any(value not in trades for value in request.trade_ids):
             fail('trade_not_found', 422)
         selected['trade_reasons'] = [{'id': value, 'ticker': trades[value]['ticker'], 'date': trades[value]['date'], 'note': trades[value]['note']} for value in dict.fromkeys(request.trade_ids)]
-    with store.connect() as db:
-        if request.note_ids:
-            selected['notes'] = []
-            for note_id in dict.fromkeys(request.note_ids):
-                row = db.execute('select id,body,updated_at from ai_journal_notes where id=? and deleted_at is null', (note_id,)).fetchone()
-                if not row:
-                    fail('note_not_found', 422)
-                selected['notes'].append(dict(row))
-        if request.history_turn_ids:
-            selected['history'] = []
-            for turn_id in dict.fromkeys(request.history_turn_ids):
-                row = db.execute("select id,snapshot_id,answer from ai_journal_turns where id=? and status='completed'", (turn_id,)).fetchone()
-                if not row:
-                    fail('history_not_found', 422)
-                snapshot, _, _ = store.snapshot(row['snapshot_id'])
-                selected['history'].append({'id': turn_id, 'question': snapshot['request']['question'], 'answer': row['answer']})
+    if request.note_ids:
+        selected['notes'] = []
+        for note_id in dict.fromkeys(request.note_ids):
+            row = store.get_active_note(note_id)
+            if not row:
+                fail('note_not_found', 422)
+            selected['notes'].append({key: row[key] for key in ('id', 'body', 'updated_at')})
+    if request.history_turn_ids:
+        selected['history'] = []
+        for turn_id in dict.fromkeys(request.history_turn_ids):
+            row = store.get_completed_turn(turn_id)
+            if not row:
+                fail('history_not_found', 422)
+            snapshot, _, _ = store.snapshot(row['snapshot_id'])
+            selected['history'].append({'id': turn_id, 'question': snapshot['request']['question'], 'answer': row['answer']})
     if sum(len(str(value)) for value in selected.values()) > 60000:
         fail('context_too_large', 422)
     return selected, missing

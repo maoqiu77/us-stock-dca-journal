@@ -1,0 +1,5 @@
+-r requirements.txt
+sqlalchemy>=2.0,<3.0
+alembic>=1.14,<2.0
+psycopg[binary]>=3.2,<4.0
+firebase-admin>=6.6,<7.0

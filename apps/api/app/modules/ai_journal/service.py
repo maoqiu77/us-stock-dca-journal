@@ -157,8 +157,7 @@ class JournalService:
         if snapshot['request']['session_id'] != session_id:
             fail('session_scope_mismatch')
         # Completed/pending retries return the same result even after expiry.
-        with self.store.connect() as db:
-            previous = db.execute('select * from ai_journal_turns where idempotency_key=?', (request.idempotency_key,)).fetchone()
+        previous = self.store.get_operation_turn(request.idempotency_key)
         if previous:
             if previous['snapshot_id'] != request.snapshot_id:
                 fail('idempotency_conflict')

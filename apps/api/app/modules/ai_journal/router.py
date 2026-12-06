@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
+from app.core.auth import require_cloud_byok_ready
 from typing import Optional
 from .models import ConfirmRequest, DeleteNoteRequest, NoteRequest, PreviewRequest, QuantLinkRequest, AgentCapabilityTestRequest
 from .service import JournalService
@@ -12,7 +13,6 @@ from .quant_links import link_run
 from .context import available_positions
 from .agent.contracts import RunResponse
 from app.modules.trading_data import load_trading_state
-import json
 
 router = APIRouter(prefix='/api/ai-journal', tags=['ai-journal'])
 _store = JournalStore()
@@ -38,7 +38,7 @@ def agent_capabilities():
             'adapter_version':capability.adapter_version, 'protocols':matrix}
 
 
-@router.post('/agent-capabilities/test')
+@router.post('/agent-capabilities/test', dependencies=[Depends(require_cloud_byok_ready)])
 def test_agent_capability(payload: AgentCapabilityTestRequest):
     import asyncio
     from .agent.store import AgentStore
@@ -101,7 +101,7 @@ def preview(payload: PreviewRequest):
     return _service.preview(payload)
 
 
-@router.post('/sessions')
+@router.post('/sessions', dependencies=[Depends(require_cloud_byok_ready)])
 def confirm(payload: ConfirmRequest):
     return _service.confirm(payload)
 
@@ -116,7 +116,7 @@ def snapshot_session(snapshot_id: str):
     return _store.session_for_snapshot(snapshot_id)
 
 
-@router.post('/sessions/{session_id}/turns')
+@router.post('/sessions/{session_id}/turns', dependencies=[Depends(require_cloud_byok_ready)])
 def turn(session_id: str, payload: ConfirmRequest):
     return _service.confirm(payload, session_id)
 
@@ -130,9 +130,7 @@ def calendar(target_date: Optional[str] = Query(default=None, pattern=r'^\d{4}-\
 def context_options():
     state = load_trading_state()
     positions, excluded = available_positions(board_service, state)
-    with _store.connect() as db:
-        notes = [{'id': row['id'], 'label': row['body'][:80], 'length': len(row['body'])} for row in db.execute('select id,body from ai_journal_notes where deleted_at is null order by created_at desc limit 200')]
-        history = [{'id': row['id'], 'label': json.loads(row['payload'])['request']['question'][:100]} for row in db.execute("select t.id,s.payload from ai_journal_turns t join ai_journal_snapshots s on s.id=t.snapshot_id where t.status='completed' order by t.created_at desc limit 200")]
+    notes, history = _store.context_options_data()
     return {'positions': positions, 'excluded': excluded, 'plans': [row for row in state.get('positions', []) if row['ticker'] in {p['ticker'] for p in positions}], 'trades': [{'id': row['id'], 'label': row['ticker'] + ' · ' + row['date'], 'length': len(row['note'])} for row in state.get('trades', []) if row.get('note')][-200:], 'notes': notes, 'history': history}
 
 

@@ -56,16 +56,23 @@ def timestamp(value):
         return None
 
 
+def _active_notes(journal):
+    if hasattr(journal, 'list_active_notes'):
+        return journal.list_active_notes()
+    # The offline evaluation adapter supplies its own in-memory connection.
+    with journal.connect() as db:
+        return db.execute('select id,body,updated_at from ai_journal_notes where deleted_at is null').fetchall()
+
+
 def candidates(journal, state, request, stamp):
     cutoff = min(request.memory_before or stamp, stamp)
     excluded = set(request.memory_excluded_ids)
     rows = []
-    with journal.connect() as db:
-        for row in db.execute('select id,body,updated_at from ai_journal_notes where deleted_at is null'):
-            row = dict(row)
-            updated = timestamp(row['updated_at'])
-            if updated and updated <= cutoff and row['id'] not in excluded and row['body'].strip() not in {'欢迎使用', '你好', '欢迎来到股票交易平台'}:
-                rows.append({**row, '_kind': 'note'})
+    for note in _active_notes(journal):
+        row = {key: note[key] for key in ('id', 'body', 'updated_at')}
+        updated = timestamp(row['updated_at'])
+        if updated and updated <= cutoff and row['id'] not in excluded and row['body'].strip() not in {'欢迎使用', '你好', '欢迎来到股票交易平台'}:
+            rows.append({**row, '_kind': 'note'})
     for row in state.get('trades', []):
         if not row.get('note', '').strip() or row['id'] in excluded:
             continue

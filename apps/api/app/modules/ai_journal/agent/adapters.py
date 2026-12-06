@@ -18,11 +18,10 @@ def private_access(snapshot, journal, state_loader=load_trading_state):
         from ..automatic import position_signature
         if position_signature(state) != private['workspace_position_signature']:
             raise AccessRevoked('private_scope_revoked')
-    with journal.connect() as db:
-        for frozen in private.get('notes', []):
-            current = db.execute('select id,body,updated_at from ai_journal_notes where id=? and deleted_at is null', (frozen['id'],)).fetchone()
-            if not current or dict(current) != frozen:
-                raise AccessRevoked('private_scope_revoked')
+    for frozen in private.get('notes', []):
+        current = journal.get_active_note(frozen['id'])
+        if not current or {key: current[key] for key in ('id', 'body', 'updated_at')} != frozen:
+            raise AccessRevoked('private_scope_revoked')
     trades = {row['id']: row for row in state.get('trades', [])}
     for frozen in private.get('trade_reasons', []):
         current = trades.get(frozen['id'])

@@ -4,6 +4,8 @@ import json
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
+from app.core import database
+
 from ..store import encoded, fail, now_iso
 from .capabilities import ModelCapability
 from .contracts import EvidenceBook, RunResponse, ToolEvent
@@ -18,6 +20,10 @@ class AgentStore:
 
     def create(self, request, snapshot, fingerprint, session_id, *, disabled=False):
         """One immutable confirmation creates one turn/run, including terminal failures."""
+        if database.use_cloud_db():
+            from . import cloud
+
+            return cloud.create(request, snapshot, fingerprint, session_id, disabled=disabled)
         stamp = now_iso()
         with self.journal.connect() as db:
             db.execute('begin immediate')
@@ -45,6 +51,10 @@ class AgentStore:
         return {'session_id': session_id, 'run_id': run_id}
 
     def get(self, run_id):
+        if database.use_cloud_db():
+            from . import cloud
+
+            return cloud.get(run_id)
         with self.journal.connect() as db:
             row = db.execute('select * from ai_journal_agent_runs where id=?', (run_id,)).fetchone()
             if not row:
@@ -60,6 +70,10 @@ class AgentStore:
         return RunResponse.model_validate(value).model_dump(mode='json')
 
     def claim_queued(self, run_id, *, lease_seconds=120):
+        if database.use_cloud_db():
+            from . import cloud
+
+            return cloud.claim_queued(run_id, lease_seconds)
         token = uuid4().hex
         expiry = (datetime.now(timezone.utc) + timedelta(seconds=lease_seconds)).isoformat()
         with self.journal.connect() as db:
@@ -74,6 +88,10 @@ class AgentStore:
         return token if changed == 1 else None
 
     def sources(self, run_id):
+        if database.use_cloud_db():
+            from . import cloud
+
+            return cloud.sources(self.journal, run_id)
         self.get(run_id)
         with self.journal.connect() as db:
             items = [json.loads(row[0]) for row in db.execute('select payload_json from ai_journal_agent_sources where run_id=? order by source_id', (run_id,))]
@@ -85,6 +103,10 @@ class AgentStore:
             return items
 
     def cancel(self, run_id):
+        if database.use_cloud_db():
+            from . import cloud
+
+            return cloud.cancel(run_id)
         stamp = now_iso()
         with self.journal.connect() as db:
             db.execute('begin immediate')
@@ -102,6 +124,10 @@ class AgentStore:
         book.add_batch(sources, datetime.now(timezone.utc))
         checked = book.validate_report(report.model_dump_json())
         events = [ToolEvent.model_validate(event) for event in events]
+        if database.use_cloud_db():
+            from . import cloud
+
+            return cloud.finish(run_id, token, checked, answer, book.rows.values(), events, usage)
         stamp = now_iso()
         with self.journal.connect() as db:
             db.execute('begin immediate')
@@ -119,10 +145,18 @@ class AgentStore:
                 db.execute('insert into ai_journal_agent_events values (?,?,?,?)', (run_id, seq, event.model_dump_json(), stamp))
 
     def queued(self):
+        if database.use_cloud_db():
+            from . import cloud
+
+            return cloud.queued()
         with self.journal.connect() as db:
             return [row[0] for row in db.execute("select id from ai_journal_agent_runs where status='queued' order by created_at,id limit 20")]
 
     def assert_owned(self, run_id, token):
+        if database.use_cloud_db():
+            from . import cloud
+
+            return cloud.assert_owned(run_id, token)
         from .runtime import AccessRevoked
         with self.journal.connect() as db:
             row = db.execute('select * from ai_journal_agent_runs where id=?', (run_id,)).fetchone()
@@ -130,6 +164,10 @@ class AgentStore:
             raise AccessRevoked('stale_or_cancelled_worker')
 
     def progress(self, run_id, token, usage, events, sources):
+        if database.use_cloud_db():
+            from . import cloud
+
+            return cloud.progress(run_id, token, usage, events, sources)
         stamp = now_iso()
         with self.journal.connect() as db:
             db.execute('begin immediate')
@@ -146,6 +184,10 @@ class AgentStore:
     def terminate(self, run_id, token, status, error_code, usage=None):
         if status not in {'failed','outcome_unknown','cancelled'}:
             raise ValueError('invalid_terminal_status')
+        if database.use_cloud_db():
+            from . import cloud
+
+            return cloud.terminate(run_id, token, status, error_code, usage)
         stamp = now_iso()
         with self.journal.connect() as db:
             db.execute('begin immediate')
@@ -156,6 +198,10 @@ class AgentStore:
         return bool(changed)
 
     def recover_expired(self):
+        if database.use_cloud_db():
+            from . import cloud
+
+            return cloud.recover_expired()
         stamp = now_iso()
         with self.journal.connect() as db:
             db.execute('begin immediate')
@@ -167,11 +213,19 @@ class AgentStore:
 
     def save_capability(self, capability):
         checked = ModelCapability.model_validate(capability)
+        if database.use_cloud_db():
+            from . import cloud
+
+            return cloud.save_capability(checked)
         with self.journal.connect() as db:
             db.execute('insert into ai_journal_agent_capabilities values (?,?,?) on conflict(model_fingerprint) do update set payload_json=excluded.payload_json,updated_at=excluded.updated_at',
                        (checked.model_fingerprint, checked.model_dump_json(), now_iso()))
 
     def capability(self, fingerprint, endpoint='auto'):
+        if database.use_cloud_db():
+            from . import cloud
+
+            return cloud.capability(fingerprint, endpoint)
         with self.journal.connect() as db:
             row = db.execute('select payload_json from ai_journal_agent_capabilities where model_fingerprint=?', (fingerprint,)).fetchone()
         return ModelCapability.model_validate_json(row[0]) if row else ModelCapability(model_fingerprint=fingerprint, endpoint=endpoint)

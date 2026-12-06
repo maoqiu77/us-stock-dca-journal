@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import date
 from enum import Enum
-from typing import Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, field_validator
 
@@ -122,3 +122,13 @@ class ResearchSettingsTestRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     fredApiKey: Optional[StrictStr] = None
+
+
+
+class UserDataImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    format: Literal["us-stock-dca-user-export-v1", "trades-csv-v1"]
+    tradingState: dict[str, Any] | None = None
+    csvText: StrictStr | None = Field(default=None, max_length=5_000_000)
+    mode: Literal["append", "replace"] = "append"

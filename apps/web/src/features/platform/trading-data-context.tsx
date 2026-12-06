@@ -8,8 +8,15 @@ import {
   saveTradingState,
   fetchTradingReceipt,
   downloadLocalBackup,
+  exportUserDataJson,
+  exportUserTradesCsv,
+  importUserData,
 } from "@/features/platform/api";
 import { LedgerWriter, changedFields, type SaveStatus, type WriterSnapshot } from "./ledger-writer";
+import { useAuth } from "@/features/auth/auth-context";
+import { captureAuthSession } from "@/features/auth/auth-client";
+import { cloudDraftPrefix, IS_CLOUD_MODE } from "@/lib/app-mode";
+import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -95,6 +102,12 @@ export function TradingDataProvider({
   children: React.ReactNode;
 }) {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const isCloud = IS_CLOUD_MODE;
+  const storageKey = isCloud && user ? cloudDraftPrefix(user.uid) : TRADING_DATA_STORAGE_KEY;
+  const importing = React.useRef(false);
+  const uploadInput = React.useRef<HTMLInputElement>(null);
+  const [importBusy, setImportBusy] = React.useState(false);
   const [state, setState] = React.useState<TradingDataState>(DEFAULT_TRADING_DATA);
   const [storageStatus, setStorageStatus] =
     React.useState<StorageStatus>("loading");
@@ -113,7 +126,7 @@ export function TradingDataProvider({
   }, [queryClient]);
 
   React.useEffect(() => {
-    const draftKey = `${TRADING_DATA_STORAGE_KEY}:draft:${crypto.randomUUID()}`;
+    const draftKey = `${storageKey}:draft:${crypto.randomUUID()}`;
     const writer = new LedgerWriter<TradingDataState>({ read: fetchTradingState, write: saveTradingState, receipt: fetchTradingReceipt }, (next) => {
       hasLoadedStateRef.current = next.status !== "loading";
       if (next.state) { stateRef.current = next.state; setState(next.state); }
@@ -128,8 +141,8 @@ export function TradingDataProvider({
     writerRef.current = writer;
     let draft: { state: TradingDataState; operation?: WriterSnapshot<TradingDataState>["operation"] } | undefined;
     try {
-      const candidates = Object.keys(localStorage).filter(key => key.startsWith(`${TRADING_DATA_STORAGE_KEY}:draft:`)).map(key => JSON.parse(localStorage.getItem(key)!)).filter(item => item.state).sort((a, b) => Number(a.status === "api") - Number(b.status === "api") || b.updatedAt - a.updatedAt);
-      const stored = localStorage.getItem(TRADING_DATA_STORAGE_KEY);
+      const candidates = Object.keys(localStorage).filter(key => key.startsWith(`${storageKey}:draft:`)).map(key => JSON.parse(localStorage.getItem(key)!)).filter(item => item.state && (!isCloud || item.status !== "api")).sort((a, b) => Number(a.status === "api") - Number(b.status === "api") || b.updatedAt - a.updatedAt);
+      const stored = isCloud ? null : localStorage.getItem(storageKey);
       const candidate = candidates[0] ?? (stored ? { state: JSON.parse(stored) } : undefined);
       if (candidate) {
         assertStoredState(candidate.state);
@@ -143,11 +156,11 @@ export function TradingDataProvider({
       writer.close();
       hasLoadedStateRef.current = false;
     };
-  }, [invalidateTradingQueries]);
+  }, [invalidateTradingQueries, isCloud, storageKey]);
 
   const commitState = React.useCallback(
     (updater: (current: TradingDataState) => TradingDataState) => {
-      if (!hasLoadedStateRef.current) return;
+      if (!hasLoadedStateRef.current || importing.current) return;
       writerRef.current?.edit(sanitizeTradingData(updater(stateRef.current)));
     },
     []
@@ -365,9 +378,49 @@ export function TradingDataProvider({
     ]
   );
 
+  async function exportPersonalData(format: "json" | "csv") {
+    try {
+      const blob = await (format === "json" ? exportUserDataJson() : exportUserTradesCsv());
+      downloadBlob(blob, `持仓手记-个人数据.${format}`);
+    } catch (error) {
+      setLocalWarning(String(error));
+    }
+  }
+
+  async function importFile(file: File | undefined) {
+    if (!file || importing.current || writerRef.current?.snapshot.status !== "api") return;
+    const isCsv = file.name.toLowerCase().endsWith(".csv");
+    if (!isCsv && !window.confirm("导入 JSON 会替换当前账户的账本。建议先导出备份。确定继续？")) return;
+    const isCurrentSession = captureAuthSession();
+    importing.current = true;
+    setImportBusy(true);
+    setLocalWarning("");
+    try {
+      if (file.size > 5_000_000) throw new Error("文件超过 5 MB。");
+      const contents = await file.text();
+      if (!isCurrentSession()) return;
+      if (isCsv) {
+        await importUserData({ format: "trades-csv-v1", csvText: contents, mode: "append" });
+      } else {
+        const imported: unknown = JSON.parse(contents);
+        if (!imported || typeof imported !== "object" || !("format" in imported) ||
+            imported.format !== "us-stock-dca-user-export-v1" || !("tradingState" in imported)) {
+          throw new Error("请选择从本应用导出的个人数据 JSON。");
+        }
+        await importUserData({ format: imported.format, tradingState: imported.tradingState });
+      }
+      if (isCurrentSession()) window.location.reload();
+    } catch (error) {
+      setLocalWarning(String(error));
+    } finally {
+      importing.current = false;
+      setImportBusy(false);
+    }
+  }
+
   const saveStatusPanel = (
       <Alert className="rounded-none border-x-0" role="status">
-        <AlertTitle>{SAVE_LABELS[storageStatus]}</AlertTitle>
+        <AlertTitle>{isCloud && storageStatus === "api" ? "已写入云端账本" : SAVE_LABELS[storageStatus]}</AlertTitle>
         <AlertDescription className="flex flex-col gap-2">
           {saveInfo.message && <p>{saveInfo.message}</p>}
           {localWarning && <p>{localWarning}</p>}
@@ -379,19 +432,32 @@ export function TradingDataProvider({
             </div>
           </details>}
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" onClick={() => exportDrafts(saveInfo)}>导出所有浏览器草稿</Button>
+            <Button size="sm" variant="outline" onClick={() => exportDrafts(saveInfo, storageKey)}>导出所有浏览器草稿</Button>
             {!["loading", "saving", "api"].includes(storageStatus) && <Button size="sm" variant="outline" onClick={() => void writerRef.current?.connect()}>重新连接 / 核验回执</Button>}
             {saveInfo.remote && <>
               <Button size="sm" variant="outline" onClick={() => resolveCandidate("remote")}>保留草稿，采用数据库版本</Button>
               <Button size="sm" variant="outline" onClick={() => resolveCandidate("local")}>确认以浏览器候选替换此数据库版本</Button>
             </>}
+            {isCloud ? <>
+              <Button size="sm" variant="outline" onClick={() => void exportPersonalData("json")}>导出个人数据（JSON）</Button>
+              <Button size="sm" variant="outline" onClick={() => void exportPersonalData("csv")}>导出交易流水（CSV）</Button>
+              <Input type="file" hidden className="hidden" accept=".json,.csv" ref={uploadInput} onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = "";
+                void importFile(file);
+              }} />
+              <Button size="sm" variant="outline" disabled={importBusy || storageStatus !== "api"} onClick={() => uploadInput.current?.click()}>导入账本（JSON / CSV）</Button>
+            </> : (
             <Button size="sm" variant="outline" onClick={async () => {
               try { downloadBlob(await downloadLocalBackup(), "持仓手记-完整本地备份.zip"); }
               catch (error) { setLocalWarning(String(error)); }
             }}>下载数据库完整备份（不含密钥）</Button>
+            )}
           </div>
+          {isCloud ? <p>JSON 导入仅替换账本。CSV 导入追加交易。</p> : <>
           {storageStatus !== "api" && <p>仅数据库回执确认后才算写账。完整备份不包含未提交的浏览器草稿，请单独导出。</p>}
           <details><summary>恢复与损坏诊断说明</summary><p>保留原始数据库。先使用本地恢复工具在新目录校验备份，再停止 API 服务后切换；旧目录会保留为恢复点。操作命令见项目“优化/U02_备份恢复说明.md”。旧热拷贝 ZIP 不会被自动覆盖恢复，未决 AI 请求不会重发。</p></details>
+          </>}
         </AlertDescription>
       </Alert>
   );
@@ -403,8 +469,8 @@ export function TradingDataProvider({
 
   function resolveCandidate(choice: "local" | "remote") {
     // Archive both versions before explicit reconciliation, even when local storage is full.
-    try { localStorage.setItem(`${TRADING_DATA_STORAGE_KEY}:conflict:${crypto.randomUUID()}`, JSON.stringify(saveInfo)); }
-    catch { exportDrafts(saveInfo); }
+    try { localStorage.setItem(`${storageKey}:conflict:${crypto.randomUUID()}`, JSON.stringify(saveInfo)); }
+    catch { exportDrafts(saveInfo, storageKey); }
     writerRef.current?.resolve(choice);
   }
 }
@@ -430,8 +496,8 @@ function downloadBlob(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function exportDrafts(current: WriterSnapshot<TradingDataState>) {
+function exportDrafts(current: WriterSnapshot<TradingDataState>, storageKey: string) {
   const copies: Record<string, string | null> = {};
-  try { for (const key of Object.keys(localStorage)) if (key.startsWith(TRADING_DATA_STORAGE_KEY)) copies[key] = localStorage.getItem(key); } catch { /* In-memory candidate is still exportable. */ }
+  try { for (const key of Object.keys(localStorage)) if (key === storageKey || key.startsWith(`${storageKey}:`)) copies[key] = localStorage.getItem(key); } catch { /* In-memory candidate is still exportable. */ }
   downloadBlob(new Blob([JSON.stringify({ format: "ledger-browser-drafts-v1", current, copies }, null, 2)], { type: "application/json" }), "持仓手记-浏览器草稿.json");
 }

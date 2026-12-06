@@ -24,7 +24,8 @@ apps/**/.env.*
 !apps/**/.env.example
 config.local.*
 
-# Private local runtime data
+# Private local runtime data and planning documents
+/上云/
 storage/local/
 storage/local.restore-*/
 storage/local.before-restore-*/

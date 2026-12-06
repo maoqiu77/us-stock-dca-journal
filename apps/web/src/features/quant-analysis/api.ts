@@ -1,3 +1,5 @@
+import { authorizedFetch } from "../auth/auth-client.ts";
+import { IS_CLOUD_MODE } from "../../lib/app-mode.ts";
 import type {
   CreateQuantAnalysisRunInput,
   QuantAnalysisRun,
@@ -5,11 +7,11 @@ import type {
   ResearchSettingsInput,
 } from "./types";
 
-const API_BASE_URL =
+const API_BASE_URL = IS_CLOUD_MODE ? "" :
   process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ?? "";
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await authorizedFetch(`${API_BASE_URL}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",

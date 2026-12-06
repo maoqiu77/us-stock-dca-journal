@@ -5,10 +5,13 @@ import re
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app.core import database
 from app.core.settings import DATA_HOME
+
+if TYPE_CHECKING:
+    from sqlalchemy import Connection, Engine, Table
 
 
 REPORT_HOME = DATA_HOME / "quant-analysis"
@@ -23,6 +26,81 @@ _RUN_PATCH_COLUMNS = {
     "completed_at": "completed_at",
     "reflection_status": "reflection_status",
 }
+
+
+def _cloud_store() -> tuple[Engine, Table, Table, str]:
+    from app.core.auth import get_active_user_id
+    from app.core.db.engine import get_engine
+    from app.core.db.models import QuantRun, QuantStep
+
+    user_id = get_active_user_id()
+    return get_engine(), QuantRun.__table__, QuantStep.__table__, user_id
+
+
+def _cloud_public_runs(
+    db: Connection, steps: Table, user_id: str, rows: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    if not rows:
+        return []
+    step_rows = db.execute(
+        steps.select().where(
+            steps.c.user_id == user_id,
+            steps.c.run_id.in_([row["id"] for row in rows]),
+        ).order_by(steps.c.sequence, steps.c.step_key)
+    ).mappings()
+    steps_by_run: dict[str, list[dict[str, Any]]] = {}
+    for step in step_rows:
+        steps_by_run.setdefault(step["run_id"], []).append(dict(step))
+    return [_run_to_public(row, steps_by_run.get(row["id"], [])) for row in rows]
+
+
+def _cloud_create_analysis_run(values: dict[str, Any]) -> dict[str, Any]:
+    from sqlalchemy import func, literal, select
+
+    engine, runs, steps, user_id = _cloud_store()
+    values = {**values, "user_id": user_id, "status": "queued"}
+    # Allocate a per-user version in the insert statement. If a concurrent
+    # insert takes the same version, retry with a fresh transaction snapshot.
+    next_version = select(
+        *(literal(value) for value in values.values()),
+        func.coalesce(func.max(runs.c.version), 0) + 1,
+    ).where(
+        runs.c.user_id == user_id,
+        runs.c.ticker == values["ticker"],
+        runs.c.effective_date == values["effective_date"],
+    )
+    version_key = [runs.c.user_id, runs.c.ticker, runs.c.effective_date, runs.c.version]
+    for _ in range(8):
+        with engine.begin() as db:
+            insert = database.cloud_insert(db, runs).from_select([*values, "version"], next_version)
+            row = db.execute(
+                insert.on_conflict_do_nothing(index_elements=version_key).returning(*runs.c)
+            ).mappings().one_or_none()
+            if row is not None:
+                return _cloud_public_runs(db, steps, user_id, [dict(row)])[0]
+    raise RuntimeError("Could not allocate a quant analysis run version")
+
+
+def _cloud_upsert_analysis_step(run_id: str, step_key: str, values: dict[str, Any]) -> dict[str, Any]:
+    from sqlalchemy import literal, select
+
+    engine, runs, steps, user_id = _cloud_store()
+    owned_run = (runs.c.user_id == user_id, runs.c.id == run_id)
+    new_step = {"step_key": step_key, **values}
+    source = select(
+        runs.c.user_id, runs.c.id, *(literal(value) for value in new_step.values()),
+    ).where(*owned_run)
+    with engine.begin() as db:
+        insert = database.cloud_insert(db, steps).from_select(["user_id", "run_id", *new_step], source)
+        upsert = insert.on_conflict_do_update(
+            index_elements=[steps.c.user_id, steps.c.run_id, steps.c.step_key],
+            set_={column: insert.excluded[column] for column in values},
+            where=steps.c.user_id == user_id,
+        ).returning(steps.c.run_id)
+        if db.execute(upsert).scalar_one_or_none() is None:
+            raise KeyError(run_id)
+        row = db.execute(runs.select().where(*owned_run)).mappings().one()
+        return _cloud_public_runs(db, steps, user_id, [dict(row)])[0]
 
 
 def utc_timestamp() -> str:
@@ -42,9 +120,28 @@ def create_analysis_run(
     simple_model: str = "",
     complex_model: str = "",
 ) -> dict[str, Any]:
-    database.init_db()
     run_id = uuid.uuid4().hex
     now = utc_timestamp()
+    values = {
+        "id": run_id,
+        "ticker": ticker,
+        "requested_date": requested_date,
+        "effective_date": effective_date,
+        "mode": mode,
+        "analysts_json": json.dumps(analysts, ensure_ascii=False),
+        "reflection_enabled": int(reflection_enabled),
+        "input_signature": input_signature,
+        "model": complex_model or model,
+        "simple_model": simple_model or model,
+        "complex_model": complex_model or model,
+        "reflection_status": "pending" if reflection_enabled else "disabled",
+        "created_at": now,
+        "updated_at": now,
+    }
+    if database.use_cloud_db():
+        return _cloud_create_analysis_run(values)
+
+    database.init_db()
     with database.connect() as connection:
         row = connection.execute(
             """
@@ -62,30 +159,28 @@ def create_analysis_run(
               reflection_enabled, input_signature, model, simple_model,
               complex_model, version, status,
               reflection_status, created_at, updated_at
-            ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)
+            ) values (
+              :id, :ticker, :requested_date, :effective_date, :mode, :analysts_json,
+              :reflection_enabled, :input_signature, :model, :simple_model,
+              :complex_model, :version, 'queued', :reflection_status, :created_at, :updated_at
+            )
             """,
-            (
-                run_id,
-                ticker,
-                requested_date,
-                effective_date,
-                mode,
-                json.dumps(analysts, ensure_ascii=False),
-                1 if reflection_enabled else 0,
-                input_signature,
-                complex_model or model,
-                simple_model or model,
-                complex_model or model,
-                version,
-                "pending" if reflection_enabled else "disabled",
-                now,
-                now,
-            ),
+            {**values, "version": version},
         )
     return get_analysis_run(run_id)
 
 
 def get_analysis_run(run_id: str) -> dict[str, Any]:
+    if database.use_cloud_db():
+        engine, runs, steps, user_id = _cloud_store()
+        with engine.connect() as db:
+            row = db.execute(
+                runs.select().where(runs.c.user_id == user_id, runs.c.id == run_id)
+            ).mappings().one_or_none()
+            if row is None:
+                raise KeyError(run_id)
+            return _cloud_public_runs(db, steps, user_id, [dict(row)])[0]
+
     database.init_db()
     with database.connect() as connection:
         row = connection.execute(
@@ -111,19 +206,24 @@ def list_analysis_runs(
     status: str | None = None,
     limit: int = 100,
 ) -> list[dict[str, Any]]:
+    filters = {column: value for column, value in (
+        ("ticker", ticker), ("effective_date", effective_date), ("status", status),
+    ) if value}
+    limit = max(1, min(int(limit), 500))
+    if database.use_cloud_db():
+        engine, runs, steps, user_id = _cloud_store()
+        query = runs.select().where(
+            runs.c.user_id == user_id,
+            *(runs.c[column] == value for column, value in filters.items()),
+        ).order_by(runs.c.created_at.desc()).limit(limit)
+        with engine.connect() as db:
+            rows = [dict(row) for row in db.execute(query).mappings()]
+            return _cloud_public_runs(db, steps, user_id, rows)
+
     database.init_db()
-    clauses: list[str] = []
-    values: list[Any] = []
-    for column, value in (
-        ("ticker", ticker),
-        ("effective_date", effective_date),
-        ("status", status),
-    ):
-        if value:
-            clauses.append(f"{column} = ?")
-            values.append(value)
+    clauses = [f"{column} = ?" for column in filters]
     where = f"where {' and '.join(clauses)}" if clauses else ""
-    values.append(max(1, min(int(limit), 500)))
+    values = [*filters.values(), limit]
     with database.connect() as connection:
         rows = connection.execute(
             f"select id from quant_analysis_runs {where} order by created_at desc limit ?",
@@ -133,6 +233,15 @@ def list_analysis_runs(
 
 
 def delete_analysis_run(run_id: str) -> dict[str, Any]:
+    if database.use_cloud_db():
+        engine, runs, _, user_id = _cloud_store()
+        with engine.begin() as db:
+            # The composite foreign key cascades deletion to this user's steps.
+            deleted = db.execute(runs.delete().where(runs.c.user_id == user_id, runs.c.id == run_id))
+            if deleted.rowcount == 0:
+                raise KeyError(run_id)
+        return {"id": run_id, "deleted": True}
+
     database.init_db()
     with database.connect() as connection:
         row = connection.execute(
@@ -155,6 +264,16 @@ def delete_analysis_run(run_id: str) -> dict[str, Any]:
 
 
 def find_reusable_analysis_run(input_signature: str) -> dict[str, Any] | None:
+    if database.use_cloud_db():
+        engine, runs, steps, user_id = _cloud_store()
+        with engine.connect() as db:
+            row = db.execute(runs.select().where(
+                runs.c.user_id == user_id,
+                runs.c.input_signature == input_signature,
+                runs.c.status == "completed",
+            ).order_by(runs.c.created_at.desc()).limit(1)).mappings().one_or_none()
+            return _cloud_public_runs(db, steps, user_id, [dict(row)])[0] if row is not None else None
+
     database.init_db()
     with database.connect() as connection:
         row = connection.execute(
@@ -169,27 +288,29 @@ def find_reusable_analysis_run(input_signature: str) -> dict[str, Any] | None:
 
 
 def update_analysis_run(run_id: str, **patch: Any) -> dict[str, Any]:
-    assignments: list[str] = []
-    values: list[Any] = []
-    for key, column in _RUN_PATCH_COLUMNS.items():
+    changes = {column: patch[key] for key, column in _RUN_PATCH_COLUMNS.items() if key in patch}
+    for key in ("final_result", "reflection"):
         if key in patch:
-            assignments.append(f"{column} = ?")
-            values.append(patch[key])
-    if "final_result" in patch:
-        assignments.append("final_result_json = ?")
-        values.append(json.dumps(patch["final_result"], ensure_ascii=False))
-    if "reflection" in patch:
-        assignments.append("reflection_json = ?")
-        values.append(json.dumps(patch["reflection"], ensure_ascii=False))
-    if not assignments:
+            changes[f"{key}_json"] = json.dumps(patch[key], ensure_ascii=False)
+    if not changes:
         return get_analysis_run(run_id)
-    assignments.append("updated_at = ?")
-    values.append(utc_timestamp())
-    values.append(run_id)
+    changes["updated_at"] = utc_timestamp()
+    if database.use_cloud_db():
+        engine, runs, steps, user_id = _cloud_store()
+        query = runs.update().where(
+            runs.c.user_id == user_id, runs.c.id == run_id,
+        ).values(**changes).returning(*runs.c)
+        with engine.begin() as db:
+            row = db.execute(query).mappings().one_or_none()
+            if row is None:
+                raise KeyError(run_id)
+            return _cloud_public_runs(db, steps, user_id, [dict(row)])[0]
+
+    assignments = ", ".join(f"{column} = ?" for column in changes)
     database.init_db()
     with database.connect() as connection:
         cursor = connection.execute(
-            f"update quant_analysis_runs set {', '.join(assignments)} where id = ?", values
+            f"update quant_analysis_runs set {assignments} where id = ?", [*changes.values(), run_id]
         )
         if cursor.rowcount == 0:
             raise KeyError(run_id)
@@ -214,6 +335,24 @@ def upsert_analysis_step(
     started_at: str = "",
     completed_at: str = "",
 ) -> dict[str, Any]:
+    values = {
+        "sequence": int(sequence),
+        "role": role,
+        "status": status,
+        "model": model,
+        "input_summary_json": json.dumps(input_summary or {}, ensure_ascii=False),
+        "output_json": json.dumps(output, ensure_ascii=False) if output is not None else "",
+        "data_sources_json": json.dumps(data_sources or [], ensure_ascii=False),
+        "error_message": error_message,
+        "tokens_in": int(tokens_in),
+        "tokens_out": int(tokens_out),
+        "started_at": started_at,
+        "completed_at": completed_at,
+        "duration_ms": max(0, int(duration_ms)),
+    }
+    if database.use_cloud_db():
+        return _cloud_upsert_analysis_step(run_id, step_key, values)
+
     database.init_db()
     with database.connect() as connection:
         connection.execute(
@@ -222,7 +361,11 @@ def upsert_analysis_step(
               run_id, step_key, sequence, role, status, model, input_summary_json,
               output_json, data_sources_json, error_message, tokens_in, tokens_out,
               started_at, completed_at, duration_ms
-            ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) values (
+              :run_id, :step_key, :sequence, :role, :status, :model, :input_summary_json,
+              :output_json, :data_sources_json, :error_message, :tokens_in, :tokens_out,
+              :started_at, :completed_at, :duration_ms
+            )
             on conflict(run_id, step_key) do update set
               sequence = excluded.sequence,
               role = excluded.role,
@@ -238,28 +381,21 @@ def upsert_analysis_step(
               completed_at = excluded.completed_at,
               duration_ms = excluded.duration_ms
             """,
-            (
-                run_id,
-                step_key,
-                int(sequence),
-                role,
-                status,
-                model,
-                json.dumps(input_summary or {}, ensure_ascii=False),
-                json.dumps(output, ensure_ascii=False) if output is not None else "",
-                json.dumps(data_sources or [], ensure_ascii=False),
-                error_message,
-                int(tokens_in),
-                int(tokens_out),
-                started_at,
-                completed_at,
-                max(0, int(duration_ms)),
-            ),
+            {"run_id": run_id, "step_key": step_key, **values},
         )
     return get_analysis_run(run_id)
 
 
 def mark_active_runs_interrupted() -> int:
+    if database.use_cloud_db():
+        engine, runs, _, user_id = _cloud_store()
+        query = runs.update().where(
+            runs.c.user_id == user_id,
+            runs.c.status.in_(("queued", "running", "cancel_requested")),
+        ).values(status="interrupted", updated_at=utc_timestamp())
+        with engine.begin() as db:
+            return int(db.execute(query).rowcount)
+
     database.init_db()
     with database.connect() as connection:
         cursor = connection.execute(
@@ -273,8 +409,10 @@ def mark_active_runs_interrupted() -> int:
         return int(cursor.rowcount)
 
 
-def export_analysis_run(run_id: str) -> Path:
+def export_analysis_run(run_id: str) -> Path | None:
     run = get_analysis_run(run_id)
+    if database.use_cloud_db():
+        return None
     safe_ticker = re.sub(r"[^A-Z0-9.-]", "_", str(run["ticker"]).upper())
     directory = REPORT_HOME / safe_ticker / str(run["effectiveDate"])
     directory.mkdir(parents=True, exist_ok=True)

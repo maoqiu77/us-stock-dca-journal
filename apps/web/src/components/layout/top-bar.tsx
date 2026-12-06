@@ -3,6 +3,9 @@
 import { MoonIcon, RefreshCwIcon, ShieldCheckIcon, SunIcon } from "lucide-react";
 import { useTheme } from "next-themes";
 
+import { useAuth } from "@/features/auth/auth-context";
+import { IS_CLOUD_MODE } from "@/lib/app-mode";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { SidebarTrigger } from "@/components/ui/sidebar";
@@ -23,6 +26,7 @@ export function TopBar({
   activeView: PlatformView;
   onMarketRefresh: () => void;
 }) {
+  const { user, signOut } = useAuth();
   const { resolvedTheme, setTheme } = useTheme();
   const nextTheme = resolvedTheme === "dark" ? "light" : "dark";
   const viewMeta = getPlatformViewMeta(activeView);
@@ -39,10 +43,17 @@ export function TopBar({
           </div>
         </div>
       </div>
-      <div className="hidden items-center gap-2 text-xs text-muted-foreground md:flex">
-        <ShieldCheckIcon />
-        <span>storage/local 已隔离</span>
-      </div>
+      {IS_CLOUD_MODE ? (
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="hidden max-w-40 truncate text-xs text-muted-foreground md:inline">{user?.email ?? user?.displayName}</span>
+          <Button size="sm" variant="outline" onClick={() => void signOut().catch(() => toast.error("退出失败，请重试。"))}>退出登录</Button>
+        </div>
+      ) : (
+        <div className="hidden items-center gap-2 text-xs text-muted-foreground md:flex">
+          <ShieldCheckIcon />
+          <span>storage/local 已隔离</span>
+        </div>
+      )}
       <Tooltip>
         <TooltipTrigger
           render={

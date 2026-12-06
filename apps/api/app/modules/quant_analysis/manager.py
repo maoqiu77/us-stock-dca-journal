@@ -8,6 +8,8 @@ import requests
 from fastapi import HTTPException
 
 from app.api_models import QuantAnalysisRunRequest
+from app.core import database
+from app.core.auth import CurrentUser, get_active_user, use_user
 from app.modules.ai_settings import load_ai_settings
 from app.modules.privacy_policy import ensure_ai_inference_allowed
 from app.modules.quant_analysis.calendar import normalize_us_trading_date
@@ -28,13 +30,15 @@ from app.modules.quant_analysis.store import (
 
 class QuantAnalysisManager:
     def __init__(self) -> None:
-        self._queue: queue.Queue[str | None] = queue.Queue()
+        self._queue: queue.Queue[tuple[CurrentUser, str] | None] = queue.Queue()
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
         self._delete_lock = threading.Lock()
-        self._deleted_run_ids: set[str] = set()
+        self._deleted_runs: set[tuple[str, str]] = set()
 
     def start(self) -> None:
+        if database.use_cloud_db():
+            return
         with self._lock:
             if self._thread and self._thread.is_alive():
                 return
@@ -105,7 +109,7 @@ class QuantAnalysisManager:
             complex_model=complex_model,
         )
         run = update_analysis_run(run["id"], asset_type=instrument["assetType"])
-        self._queue.put(run["id"])
+        self._enqueue(run["id"])
         return {
             **run,
             "reused": False,
@@ -134,9 +138,10 @@ class QuantAnalysisManager:
 
     def delete(self, run_id: str) -> dict[str, Any]:
         run = self.get(run_id)
-        if run["status"] in {"queued", "running", "cancel_requested"}:
+        if not database.use_cloud_db() and run["status"] in {"queued", "running", "cancel_requested"}:
+            job_key = (get_active_user().id, run_id)
             with self._delete_lock:
-                self._deleted_run_ids.add(run_id)
+                self._deleted_runs.add(job_key)
         try:
             return delete_analysis_run(run_id)
         except KeyError as exc:
@@ -159,43 +164,54 @@ class QuantAnalysisManager:
             error_code="",
             error_message="",
         )
-        self._queue.put(run_id)
+        self._enqueue(run_id)
         return resumed
 
     def reflect(self, run_id: str) -> dict[str, Any]:
         return generate_reflection(run_id)
 
+    def _enqueue(self, run_id: str) -> None:
+        # Phase 1 persists cloud runs without adding jobs to an inactive queue.
+        if not database.use_cloud_db():
+            self._queue.put((get_active_user(), run_id))
+
     def _worker(self) -> None:
         while True:
-            run_id = self._queue.get()
+            job = self._queue.get()
             try:
-                if run_id is None:
+                if job is None:
                     return
-                execute_analysis_run(run_id)
-            except Exception as exc:
-                if run_id:
-                    try:
-                        update_analysis_run(
-                            run_id,
-                            status="interrupted",
-                            error_code="worker_error",
-                            error_message=f"后台任务异常：{exc}",
-                        )
-                    except Exception:
-                        pass
+                user, run_id = job
+                with use_user(user):
+                    self._execute_job(user.id, run_id)
             finally:
-                if run_id:
-                    with self._delete_lock:
-                        deleted = run_id in self._deleted_run_ids
-                    if deleted:
-                        try:
-                            delete_analysis_run(run_id)
-                        except KeyError:
-                            pass
-                        finally:
-                            with self._delete_lock:
-                                self._deleted_run_ids.discard(run_id)
                 self._queue.task_done()
+
+    def _execute_job(self, user_id: str, run_id: str) -> None:
+        try:
+            execute_analysis_run(run_id)
+        except Exception as exc:
+            try:
+                update_analysis_run(
+                    run_id,
+                    status="interrupted",
+                    error_code="worker_error",
+                    error_message=f"后台任务异常：{exc}",
+                )
+            except Exception:
+                pass
+        finally:
+            job_key = (user_id, run_id)
+            with self._delete_lock:
+                deleted = job_key in self._deleted_runs
+            if deleted:
+                try:
+                    delete_analysis_run(run_id)
+                except KeyError:
+                    pass
+                finally:
+                    with self._delete_lock:
+                        self._deleted_runs.discard(job_key)
 
 
 quant_analysis_manager = QuantAnalysisManager()
