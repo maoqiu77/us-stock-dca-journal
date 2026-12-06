@@ -4,6 +4,7 @@ from anyio.to_thread import run_sync
 from fastapi import APIRouter, Depends, Response
 
 from app.core.auth import require_cloud_mode
+from app.services.security.rate_limit import provider_test
 from . import runtime, store
 from .presets import provider_presets
 from .schemas import (AiProviderCreateRequest, AiProviderPublic, AiProviderTestRequest, AiProviderTestResponse,
@@ -23,7 +24,7 @@ def create_ai_provider(payload: AiProviderCreateRequest):
     return store.create_provider(payload)
 
 
-@router.post('/ai-providers/test', response_model=AiProviderTestResponse)
+@router.post('/ai-providers/test', response_model=AiProviderTestResponse, dependencies=[Depends(provider_test)])
 async def test_ai_provider(payload: AiProviderTestRequest):
     return await runtime.probe(await run_sync(runtime.draft_config, payload))
 

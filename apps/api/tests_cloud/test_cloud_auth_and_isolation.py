@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from pathlib import Path
+from io import StringIO
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
@@ -85,15 +86,15 @@ class CloudApiTest(TestCase):
     def test_local_operations_and_unready_byok_are_disabled(self):
         local_only = [("GET", "/api/update/check"), ("GET", "/api/update/status"), ("POST", "/api/update/start"),
                       ("POST", "/api/local-backup")]
-        byok = [("POST", "/api/quant-analysis/runs"),
-                ("POST", "/api/quant-analysis/runs/synthetic/resume"),
-                ("POST", "/api/ai-journal/agent-capabilities/test")]
+        byok = [("POST", "/api/ai-journal/agent-capabilities/test")]
         for routes, code in ((local_only, 403), (byok, 503)):
             for method, url in routes:
                 with self.subTest(method=method, url=url):
                     args = {"json": {}} if method != "GET" else {}
                     self.assertEqual(self.request(method, url, account=None, **args).status_code, 401)
                     self.assertEqual(self.request(method, url, **args).status_code, code)
+        payload = {"ticker": "QQQ", "analysisDate": "2025-12-10", "mode": "quick", "analysts": ["technical"]}
+        self.assertEqual(self.request("POST", "/api/quant-analysis/runs", json=payload).status_code, 400)
         fixture_value = "synthetic-setting-value"
         self.assertEqual(self.request("PUT", "/api/ai-settings", json={"apiKey": fixture_value}).status_code, 400)
         self.assertEqual(self.request("PUT", "/api/research-settings", json={"fredApiKey": fixture_value}).status_code, 200)
@@ -238,7 +239,12 @@ class CloudSchemaTest(TestCase):
             with patch.dict("os.environ", {"DATABASE_URL": url}):
                 command.upgrade(conf, "0001_initial_cloud_schema")
                 self.assertFalse(inspect(get_engine(url)).has_table("user_ai_providers"))
+                self.assertNotIn("estimated_calls", {col['name'] for col in inspect(get_engine(url)).get_columns('quant_analysis_runs')})
+                command.upgrade(conf, "0002_cloud_byok_tables")
+                self.assertFalse(inspect(get_engine(url)).has_table("market_data_cache"))
                 command.upgrade(conf, "head")
+                command.downgrade(conf, "0002_cloud_byok_tables")
+                self.assertFalse(inspect(get_engine(url)).has_table("market_data_cache"))
                 command.downgrade(conf, "0001_initial_cloud_schema")
                 self.assertFalse(inspect(get_engine(url)).has_table("user_ai_routing"))
                 command.upgrade(conf, "head")
@@ -253,3 +259,15 @@ class CloudSchemaTest(TestCase):
                         columns = {column["name"]: column for column in inspector.get_columns(table.name)}
                         self.assertFalse(columns["user_id"]["nullable"])
             dispose_engines()
+
+
+    def test_postgresql_offline_migration_has_no_duplicate_stage_three_columns(self):
+        sql = StringIO()
+        conf = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"), output_buffer=sql)
+        with patch.dict('os.environ', DATABASE_URL='postgresql+psycopg://fixture.example.invalid/fixture'):
+            command.upgrade(conf, 'head', sql=True)
+        script = sql.getvalue()
+        self.assertIn('CREATE TABLE market_data_cache', script)
+        for column in ('estimated_calls', 'actual_calls', 'execution_generation', 'lease_token', 'lease_expires_at'):
+            self.assertEqual(script.count(f'ADD COLUMN {column}'), 1)
+            self.assertNotIn(column, script.split('CREATE TABLE quant_analysis_runs (', 1)[1].split(');', 1)[0])

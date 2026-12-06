@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, ConfigDict
 from typing import Optional
 
 from app.core.settings import DB_PATH
+from app.services.security.rate_limit import market_body_refresh, market_read, market_refresh
 
 from .catalog import InstrumentCatalog
 from .models import Segment
@@ -49,12 +50,12 @@ def replace_selection(segment: Segment, payload: SelectionUpdate):
         raise HTTPException(status_code=422, detail={"code": "invalid_selection", "message": str(exc)}) from exc
 
 
-@router.get("/board/{segment}")
+@router.get("/board/{segment}", dependencies=[Depends(market_read), Depends(market_refresh)])
 def board(segment: Segment, refresh: bool = False):
     return _service.board(segment, refresh).model_dump(mode="json")
 
 
-@router.get("/detail")
+@router.get("/detail", dependencies=[Depends(market_read), Depends(market_refresh)])
 def detail(key: str, refresh: bool = False):
     try:
         return _service.detail(key, refresh).model_dump(mode="json")
@@ -70,7 +71,7 @@ def capabilities(key: str):
         raise HTTPException(status_code=404, detail={"code": "unknown_instrument"}) from exc
 
 
-@router.get("/series")
+@router.get("/series", dependencies=[Depends(market_read), Depends(market_refresh)])
 def series(key: str, period: str = Query(default="1d"), range_: str = Query(default="1y", alias="range"), refresh: bool = False):
     if period not in {"1d", "60m", "30m", "15m", "5m", "1m"} or range_ not in {"1mo", "3mo", "1y"}:
         raise HTTPException(status_code=422, detail={"code": "invalid_series"})
@@ -80,8 +81,10 @@ def series(key: str, period: str = Query(default="1d"), range_: str = Query(defa
         raise HTTPException(status_code=404, detail={"code": "unknown_instrument"}) from exc
 
 
-@router.post("/quotes")
-def quotes(payload: QuotesRequest):
+@router.post("/quotes", dependencies=[Depends(market_read)])
+def quotes(payload: QuotesRequest, request: Request = None):
+    if payload.refresh and request is not None:
+        market_body_refresh(request)
     try:
         return {'items':[row.model_dump(mode='json') for row in _service.quotes(payload.keys,payload.refresh)]}
     except KeyError as exc:

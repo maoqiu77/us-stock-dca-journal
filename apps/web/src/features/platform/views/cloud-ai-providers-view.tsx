@@ -89,7 +89,7 @@ export function CloudAiProvidersView() {
     <Card>
       <CardHeader><CardTitle>场景路由</CardTitle></CardHeader>
       <CardContent className="grid gap-3">
-        <p className="text-sm text-muted-foreground">自动选择会使用可用渠道，截图仅使用支持图片的渠道。量化任务队列将在下一阶段启用。</p>
+        <p className="text-sm text-muted-foreground">自动选择会使用可用渠道，截图仅使用支持图片的渠道。量化任务会使用所选渠道在云端后台运行。</p>
         {routing.isError && <Button variant="outline" onClick={() => void routing.refetch()}>路由加载失败，重试</Button>}
         {selectedRouting && slots.map(({ id, label }) => {
           const providerField = `${id}_provider_id` as const;

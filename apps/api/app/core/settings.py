@@ -81,3 +81,27 @@ def get_encryption_key_version() -> int:
     if not 1 <= version <= 2_147_483_647:
         raise ValueError("ENCRYPTION_KEY_VERSION must be a positive database integer")
     return version
+
+
+def get_redis_url() -> str:
+    return os.getenv("REDIS_URL", "").strip()
+
+
+def get_fallback_market_data_api_key() -> str:
+    return os.getenv("FALLBACK_MARKET_DATA_API_KEY", "").strip()
+
+
+def get_fallback_market_data_provider() -> str:
+    return os.getenv("FALLBACK_MARKET_DATA_PROVIDER", "finnhub").strip().lower()
+
+
+def get_default_fred_api_key() -> str:
+    return os.getenv("DEFAULT_FRED_API_KEY", "").strip()
+
+
+def get_quant_max_active_runs_per_user() -> int:
+    return max(1, min(5, int(os.getenv("QUANT_MAX_ACTIVE_RUNS_PER_USER", "2"))))
+
+
+def get_worker_max_jobs() -> int:
+    return max(1, min(16, int(os.getenv("ARQ_WORKER_MAX_JOBS", "4"))))

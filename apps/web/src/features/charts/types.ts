@@ -52,7 +52,13 @@ export type WatchlistItem = {
   market: string;
 };
 
-export type Quote = WatchlistItem & {
+type SharedCacheFreshness = {
+  is_stale?: boolean;
+  isStale?: boolean;
+  updatedAt?: string;
+};
+
+export type Quote = WatchlistItem & SharedCacheFreshness & {
   price: number | null;
   previousClose?: number | null;
   change: number | null;
@@ -72,7 +78,7 @@ export type ChartBar = {
   volume: number | null;
 };
 
-export type ChartResponse = {
+export type ChartResponse = SharedCacheFreshness & {
   ticker: string;
   range: string;
   interval: string;

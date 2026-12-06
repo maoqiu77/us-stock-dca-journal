@@ -1,8 +1,10 @@
 """Cloud persistence. Only selections are private to the authenticated user."""
 from __future__ import annotations
 
-import json
+from datetime import datetime, timezone
 from functools import lru_cache
+import json
+import logging
 from typing import Iterable
 
 from sqlalchemy import and_, delete, insert, select, update
@@ -13,6 +15,7 @@ from sqlalchemy.engine import Connection
 from app.core.auth import get_active_user_id
 from app.core.db.engine import get_engine
 from app.core.db.models import BoardCache, BoardInstrument, BoardPremium, BoardSelection, BoardSelectionItem
+from app.core.redis_client import get_sync_redis
 
 from .catalog import default_instruments
 from .models import Instrument, Segment, Selection
@@ -168,13 +171,54 @@ def replace_selection(segment: Segment, keys: list[str], expected_revision: int)
     return Selection(segment=segment, revision=revision, items=instruments)
 
 
+_logger = logging.getLogger(__name__)
+
+
+def _board_redis_key(key: str) -> str:
+    return f"mkt:board:{key}"
+
+
+def _board_redis_ttl(retain_until: str) -> int:
+    try:
+        parsed = datetime.fromisoformat(retain_until.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        remaining = int((parsed - datetime.now(timezone.utc)).total_seconds())
+        return max(1, remaining)
+    except ValueError:
+        return 7 * 24 * 60 * 60
+
+
+def _write_board_redis(key: str, data: dict, retain_until: str) -> None:
+    try:
+        redis = get_sync_redis()
+        if redis is None:
+            return
+        redis.set(_board_redis_key(key), json.dumps(data, ensure_ascii=False), ex=_board_redis_ttl(retain_until))
+    except Exception:
+        _logger.warning("Redis L1 board cache write failed for key=%s", key)
+
+
 def read_cache(key: str) -> dict | None:
+    try:
+        redis = get_sync_redis()
+        if redis is not None:
+            raw = redis.get(_board_redis_key(key))
+            if raw is not None:
+                text = raw.decode("utf-8", errors="ignore") if isinstance(raw, bytes) else str(raw)
+                parsed = json.loads(text)
+                if isinstance(parsed, dict):
+                    return parsed
+    except Exception:
+        _logger.warning("Redis L1 board cache read failed for key=%s", key)
+
     with get_engine().connect() as db:
         row = db.execute(select(_cache).where(_cache.c.cache_key == key)).one_or_none()
     if row is None:
         return None
     payload = json.loads(row.payload)
     payload["expires_at"], payload["retain_until"] = row.expires_at, row.retain_until
+    _write_board_redis(key, payload, row.retain_until)
     return payload
 
 
@@ -183,6 +227,8 @@ def write_cache(key: str, payload: dict, expires_at: str, retain_until: str) -> 
     with get_engine().begin() as db:
         query = _insert(db, _cache).values(cache_key=key, **fields)
         db.execute(query.on_conflict_do_update(index_elements=[_cache.c.cache_key], set_=fields))
+    cached_doc = {**payload, "expires_at": expires_at, "retain_until": retain_until}
+    _write_board_redis(key, cached_doc, retain_until)
 
 
 def upsert_premium(key: str, basis: str, trade_date: str, premium: str, is_final: bool) -> None:

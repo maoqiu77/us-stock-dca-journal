@@ -8,22 +8,34 @@ import requests
 from fastapi import HTTPException
 
 from app.api_models import QuantAnalysisRunRequest
-from app.core import database
-from app.core.auth import CurrentUser, get_active_user, use_user
+from app.core import database, settings as app_settings
+from app.core.auth import CurrentUser, get_active_user, get_active_user_id, use_user
 from app.modules.ai_settings import load_ai_settings
 from app.modules.privacy_policy import ensure_ai_inference_allowed
 from app.modules.quant_analysis.calendar import normalize_us_trading_date
-from app.modules.quant_analysis.engine import build_input_signature
+from app.modules.quant_analysis.engine import build_input_signature, build_stage_plan
 from app.modules.quant_analysis.execution import execute_analysis_run
+from app.modules.quant_analysis.queue import (
+    QueueUnavailableError,
+    clear_cancel_flag,
+    enqueue_quant_run,
+    set_cancel_flag,
+)
 from app.modules.quant_analysis.reflection import generate_reflection
 from app.modules.quant_analysis.sources import InstrumentResolutionError, resolve_instrument
 from app.modules.quant_analysis.store import (
+    ActiveRunLimitExceeded,
+    RunAlreadyTerminalError,
+    RunNotResumableError,
+    cancel_analysis_run_with_generation,
     create_analysis_run,
     delete_analysis_run,
     find_reusable_analysis_run,
     get_analysis_run,
     list_analysis_runs,
     mark_active_runs_interrupted,
+    resume_analysis_run,
+    revert_failed_enqueue,
     update_analysis_run,
 )
 
@@ -61,16 +73,22 @@ class QuantAnalysisManager:
 
     def submit(self, request: QuantAnalysisRunRequest) -> dict[str, Any]:
         ensure_ai_inference_allowed()
-        settings = load_ai_settings()
-        simple_model = str(settings.get("simpleModel") or settings.get("model") or "").strip()
-        complex_model = str(settings.get("complexModel") or settings.get("model") or "").strip()
-        if not (
-            str(settings.get("baseUrl") or "").strip()
-            and simple_model
-            and complex_model
-            and str(settings.get("apiKey") or "").strip()
-        ):
-            raise HTTPException(status_code=400, detail="请先在数据管理中配置完整的 AI 接口。")
+        if database.use_cloud_db():
+            from app.modules.cloud_byok.runtime import resolve_scenario_runtime
+
+            simple_model = resolve_scenario_runtime("quant_fast").model
+            complex_model = resolve_scenario_runtime("quant").model
+        else:
+            ai_config = load_ai_settings()
+            simple_model = str(ai_config.get("simpleModel") or ai_config.get("model") or "").strip()
+            complex_model = str(ai_config.get("complexModel") or ai_config.get("model") or "").strip()
+            if not (
+                str(ai_config.get("baseUrl") or "").strip()
+                and simple_model
+                and complex_model
+                and str(ai_config.get("apiKey") or "").strip()
+            ):
+                raise HTTPException(status_code=400, detail="请先在数据管理中配置完整的 AI 接口。")
         try:
             instrument = resolve_instrument(request.ticker)
         except InstrumentResolutionError as exc:
@@ -97,19 +115,48 @@ class QuantAnalysisManager:
                     "dateAdjusted": request.analysisDate != effective_date,
                     "instrument": instrument,
                 }
-        run = create_analysis_run(
-            ticker=instrument["ticker"],
-            requested_date=request.analysisDate,
-            effective_date=effective_date,
-            mode=request.mode.value,
-            analysts=analysts,
-            reflection_enabled=request.reflectionEnabled,
-            input_signature=signature,
-            simple_model=simple_model,
-            complex_model=complex_model,
-        )
-        run = update_analysis_run(run["id"], asset_type=instrument["assetType"])
-        self._enqueue(run["id"])
+        if database.use_cloud_db():
+            estimated_calls = len(build_stage_plan(request.mode.value, analysts))
+            try:
+                run = create_analysis_run(
+                    ticker=instrument["ticker"],
+                    requested_date=request.analysisDate,
+                    effective_date=effective_date,
+                    mode=request.mode.value,
+                    analysts=analysts,
+                    reflection_enabled=request.reflectionEnabled,
+                    input_signature=signature,
+                    simple_model=simple_model,
+                    complex_model=complex_model,
+                    asset_type=instrument["assetType"],
+                    estimated_calls=estimated_calls,
+                    max_active_runs=app_settings.get_quant_max_active_runs_per_user(),
+                )
+            except ActiveRunLimitExceeded as exc:
+                raise HTTPException(
+                    status_code=429,
+                    detail=f"最多同时运行 {exc.limit} 个量化分析任务，请等待当前任务完成或取消后再试。",
+                ) from exc
+            user_id = get_active_user_id()
+            try:
+                enqueue_quant_run(user_id, run["id"], execution_generation=1)
+            except QueueUnavailableError as exc:
+                revert_failed_enqueue(user_id, run["id"], expected_generation=1, is_initial_create=True)
+                raise HTTPException(status_code=503, detail=str(exc)) from exc
+        else:
+            run = create_analysis_run(
+                ticker=instrument["ticker"],
+                requested_date=request.analysisDate,
+                effective_date=effective_date,
+                mode=request.mode.value,
+                analysts=analysts,
+                reflection_enabled=request.reflectionEnabled,
+                input_signature=signature,
+                simple_model=simple_model,
+                complex_model=complex_model,
+            )
+            run = update_analysis_run(run["id"], asset_type=instrument["assetType"])
+            self._enqueue(run["id"])
         return {
             **run,
             "reused": False,
@@ -148,6 +195,18 @@ class QuantAnalysisManager:
             raise HTTPException(status_code=404, detail="量化分析任务不存在。") from exc
 
     def cancel(self, run_id: str) -> dict[str, Any]:
+        if database.use_cloud_db():
+            try:
+                run, generation = cancel_analysis_run_with_generation(run_id)
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail="量化分析任务不存在。") from exc
+            except RunAlreadyTerminalError as exc:
+                raise HTTPException(status_code=409, detail="该任务已经结束。") from exc
+            if run["status"] == "cancel_requested":
+                set_cancel_flag(run_id, generation)
+            else:
+                clear_cancel_flag(run_id, generation)
+            return run
         run = self.get(run_id)
         if run["status"] in {"completed", "failed", "canceled"}:
             raise HTTPException(status_code=409, detail="该任务已经结束。")
@@ -155,6 +214,33 @@ class QuantAnalysisManager:
 
     def resume(self, run_id: str) -> dict[str, Any]:
         ensure_ai_inference_allowed()
+        if database.use_cloud_db():
+            try:
+                resumed, new_generation = resume_analysis_run(
+                    run_id,
+                    max_active_runs=app_settings.get_quant_max_active_runs_per_user(),
+                )
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail="量化分析任务不存在。") from exc
+            except RunNotResumableError as exc:
+                raise HTTPException(status_code=409, detail="只有已中断任务可以继续。") from exc
+            except ActiveRunLimitExceeded as exc:
+                raise HTTPException(
+                    status_code=429,
+                    detail=f"最多同时运行 {exc.limit} 个量化分析任务，请等待当前任务完成或取消后再试。",
+                ) from exc
+            user_id = get_active_user_id()
+            try:
+                enqueue_quant_run(user_id, run_id, execution_generation=new_generation)
+            except QueueUnavailableError as exc:
+                revert_failed_enqueue(
+                    user_id,
+                    run_id,
+                    expected_generation=new_generation,
+                    is_initial_create=False,
+                )
+                raise HTTPException(status_code=503, detail=str(exc)) from exc
+            return resumed
         run = self.get(run_id)
         if run["status"] != "interrupted":
             raise HTTPException(status_code=409, detail="只有已中断任务可以继续。")

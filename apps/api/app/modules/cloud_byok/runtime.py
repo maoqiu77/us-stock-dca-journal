@@ -70,7 +70,12 @@ def complete_config(config, *, messages, max_tokens=None, response_format='text'
         raise OpenAICompatibleRequestError('AI 请求格式无效。') from None
     if is_truncated_finish_reason(result.finish_reason):
         raise IncompleteCompletionError('模型回答被截断，未作为完整答案保存。')
-    return {'content': result.content, 'endpoint': result.raw_endpoint}
+    return {
+        'content': result.content,
+        'endpoint': result.raw_endpoint,
+        'tokens_in': int(result.input_tokens or 0),
+        'tokens_out': int(result.output_tokens or 0),
+    }
 
 
 def load_cloud_legacy_ai_settings():

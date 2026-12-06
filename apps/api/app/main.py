@@ -20,7 +20,7 @@ from app.api_models import (
     UpdateStartRequest,
     UserDataImportRequest,
 )
-from app.core.auth import get_active_user, get_current_user, require_cloud_async_queue_ready, require_local_mode
+from app.core.auth import get_active_user, get_current_user, require_local_mode, use_user
 from app.core.database import init_db
 from app.modules.ai_advice import (
     create_ai_chat_reply,
@@ -65,11 +65,15 @@ from app.modules.ai_journal.agent.manager import journal_agent_manager
 from app.modules.ledger_store import read_ledger, write_ledger, read_receipt
 from app.modules.local_backup import runtime_lock, create_backup
 from app.core import settings
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 import uuid
+import asyncio
+import json
+from anyio.to_thread import run_sync
 
 from app.modules.cloud_byok.router import router as cloud_byok_router
 from app.services.security.log_filter import install_log_redaction_filter
+from app.services.security.rate_limit import market_read, market_refresh, provider_test, quant_submit, rate_limit
 
 if settings.is_cloud_mode():
     install_log_redaction_filter()
@@ -86,7 +90,8 @@ app.add_middleware(
 )
 authorized = [Depends(get_current_user)]
 local_only = [*authorized, Depends(require_local_mode)]
-with_async_queue = [*authorized, Depends(require_cloud_async_queue_ready)]
+market_access = [*authorized, Depends(market_read), Depends(market_refresh)]
+quant_submission = [*authorized, Depends(quant_submit)]
 app.include_router(cloud_byok_router, dependencies=authorized)
 app.include_router(market_board_router, dependencies=authorized)
 app.include_router(ai_journal_router, dependencies=authorized)
@@ -130,11 +135,14 @@ def on_startup() -> None:
 
 
 @app.on_event("shutdown")
-def on_shutdown() -> None:
+async def on_shutdown() -> None:
     if settings.is_cloud_mode():
+        from app.core.redis_client import close_redis_clients
+
+        await close_redis_clients()
         return
-    quant_analysis_manager.stop()
-    journal_agent_manager.stop()
+    await run_sync(quant_analysis_manager.stop)
+    await run_sync(journal_agent_manager.stop)
     # Hold until process exit: in-flight worker threads may outlive stop()'s
     # bounded join. Offline restoration requires the API process fully stopped.
 
@@ -166,7 +174,7 @@ def meta() -> dict[str, object]:
     return {"mode": settings.get_app_mode(), "version": app.version, "authRequired": settings.is_cloud_mode()}
 
 
-@app.get("/api/me", dependencies=authorized)
+@app.get("/api/me", dependencies=[Depends(rate_limit("auth_me", limit=60, window_seconds=60, scope="ip")), *authorized])
 def me() -> dict[str, str]:
     user = get_active_user()
     return {"id": user.id, "email": user.email, "displayName": user.display_name, "mode": settings.get_app_mode()}
@@ -214,7 +222,7 @@ def watchlist() -> dict[str, object]:
     return {"items": get_effective_watchlist()}
 
 
-@app.get("/api/quotes", dependencies=authorized)
+@app.get("/api/quotes", dependencies=market_access)
 def quotes(
     ticker: list[str] = Query(default=[]),
     refresh: bool = Query(default=False),
@@ -241,7 +249,7 @@ def quotes(
     return {"items": get_quotes(symbols, force_refresh=refresh)}
 
 
-@app.get("/api/charts/{ticker}", dependencies=authorized)
+@app.get("/api/charts/{ticker}", dependencies=market_access)
 def chart(
     ticker: str,
     range_: str = Query(default="1y", alias="range"),
@@ -335,7 +343,7 @@ def clear_ai_advice_chat() -> dict[str, object]:
     return clear_today_ai_advice_chat()
 
 
-@app.post("/api/position-import/recognize", dependencies=authorized)
+@app.post("/api/position-import/recognize", dependencies=[*authorized, Depends(rate_limit("vision_ocr", limit=15, window_seconds=60))])
 def position_import_recognize(payload: PositionScreenshotRequest) -> dict[str, object]:
     return recognize_position_screenshot(payload.imageDataUrl, payload.mode)
 
@@ -350,12 +358,12 @@ def put_ai_settings(payload: AiSettingsUpdateRequest) -> dict[str, object]:
     return update_ai_settings(payload.model_dump(exclude_none=True))
 
 
-@app.post("/api/ai-settings/test", dependencies=authorized)
+@app.post("/api/ai-settings/test", dependencies=[*authorized, Depends(provider_test)])
 def test_ai_settings(payload: AiSettingsTestRequest) -> dict[str, object]:
     return test_ai_settings_connection(payload.model_dump(exclude_none=True))
 
 
-@app.post("/api/quant-analysis/runs", dependencies=with_async_queue)
+@app.post("/api/quant-analysis/runs", dependencies=quant_submission)
 def create_quant_analysis_run(payload: QuantAnalysisRunRequest) -> dict[str, object]:
     return quant_analysis_manager.submit(payload)
 
@@ -380,6 +388,43 @@ def quant_analysis_run(run_id: str) -> dict[str, object]:
     return quant_analysis_manager.get(run_id)
 
 
+@app.get("/api/quant-analysis/runs/{run_id}/events", dependencies=authorized)
+async def quant_analysis_events(run_id: str, request: Request):
+    user = get_active_user()
+
+    def read_run():
+        with use_user(user):
+            return quant_analysis_manager.get(run_id)
+
+    initial = await run_sync(read_run)
+
+    async def events():
+        run = initial
+        previous = None
+        # A bounded stream allows reconnect without pinning a connection indefinitely.
+        for _ in range(150):
+            if await request.is_disconnected():
+                return
+            snapshot = json.dumps(run, ensure_ascii=False, separators=(",", ":"))
+            if snapshot != previous:
+                yield f"event: progress\ndata: {snapshot}\n\n"
+                previous = snapshot
+            else:
+                yield ": heartbeat\n\n"
+            if run['status'] not in {'queued', 'running', 'cancel_requested'}:
+                return
+            await asyncio.sleep(2)
+            try:
+                run = await run_sync(read_run)
+            except HTTPException as exc:
+                if exc.status_code == 404:
+                    return
+                raise
+
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
 @app.delete("/api/quant-analysis/runs/{run_id}", dependencies=authorized)
 def delete_quant_analysis_run(run_id: str) -> dict[str, object]:
     return quant_analysis_manager.delete(run_id)
@@ -390,7 +435,7 @@ def cancel_quant_analysis_run(run_id: str) -> dict[str, object]:
     return quant_analysis_manager.cancel(run_id)
 
 
-@app.post("/api/quant-analysis/runs/{run_id}/resume", dependencies=with_async_queue)
+@app.post("/api/quant-analysis/runs/{run_id}/resume", dependencies=quant_submission)
 def resume_quant_analysis_run(run_id: str) -> dict[str, object]:
     return quant_analysis_manager.resume(run_id)
 
@@ -410,6 +455,6 @@ def put_research_settings(payload: ResearchSettingsUpdateRequest) -> dict[str, o
     return update_research_settings(payload.model_dump(exclude_none=True))
 
 
-@app.post("/api/research-settings/fred/test", dependencies=authorized)
+@app.post("/api/research-settings/fred/test", dependencies=[*authorized, Depends(provider_test)])
 def test_research_fred(payload: ResearchSettingsTestRequest) -> dict[str, object]:
     return test_fred_connection(payload.model_dump(exclude_none=True))

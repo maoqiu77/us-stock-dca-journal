@@ -89,6 +89,8 @@ export type QuantAnalysisRun = {
   status: QuantRunStatus;
   currentStage: string;
   progress: number;
+  estimatedCalls?: number;
+  actualCalls?: number;
   errorCode: string;
   errorMessage: string;
   finalResult: QuantFinalResult | null;

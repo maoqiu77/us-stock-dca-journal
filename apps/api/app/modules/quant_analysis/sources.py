@@ -18,12 +18,14 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import requests
 
+from app.core import settings
 from app.modules.indicators import add_indicators, latest_metrics
 from app.modules.market import get_chart
 from app.modules.research_settings import load_research_settings
 from app.modules.research_news import (
     _company_search_terms, _contains_news_term, _related_ticker_symbols, _news_relevance, _deduplicate_news
 )
+from app.services.security.log_filter import redact_sensitive_text
 
 
 YAHOO_SEARCH_URL = "https://query2.finance.yahoo.com/v1/finance/search"
@@ -222,7 +224,7 @@ def collect_technical(ticker: str, effective_date: str) -> dict[str, Any]:
             "samplePreview": {"latestClose": latest_close},
             "sources": [_source("sample", "", effective_date, False)],
         }
-    if chart.get("source") not in {"yahoo", "nasdaq"} or not bars:
+    if chart.get("source") not in {"yahoo", "nasdaq", "finnhub", "twelvedata", "alphavantage"} or not bars:
         return _unavailable("technical", "真实行情数据不可用。")
     if _has_unsettled_latest_bar(chart, effective_date):
         return _unavailable(
@@ -970,50 +972,62 @@ def collect_macro(
     markets: list[dict[str, Any]] = []
     errors: list[str] = []
     fred_key = str(load_research_settings().get("fredApiKey") or "")
+    if not fred_key and settings.is_cloud_mode():
+        fred_key = settings.get_default_fred_api_key()
     fred_vintage = min(effective_date, _fred_today())
-    if fred_key:
-        for series_id, label in FRED_SERIES.items():
-            try:
-                payload = _fetch_json(
-                    FRED_OBSERVATIONS_URL,
-                    params={
-                        "series_id": series_id,
-                        "api_key": fred_key,
-                        "file_type": "json",
-                        "observation_end": effective_date,
-                        "realtime_start": fred_vintage,
-                        "realtime_end": fred_vintage,
-                        "sort_order": "desc",
-                        "limit": 1,
-                    },
-                    timeout=12,
-                )
-                observations = payload.get("observations", [])
-                observation = observations[0] if observations else {}
-                if observation.get("value") not in (None, "."):
-                    fred.append(
-                        {
-                            "series": series_id,
-                            "label": label,
-                            "date": observation.get("date"),
-                            "value": observation.get("value"),
-                        }
-                    )
-            except Exception as exc:
-                errors.append(f"FRED {series_id}: {exc}")
-    collected_series = {str(item.get("series")) for item in fred}
-    if historical and not fred_key:
-        errors.append("历史 FRED 需要 API Key 才能固定数据 vintage；已跳过当前修订值 CSV。")
+    used_vintage_cache = False
+    if settings.is_cloud_mode():
+        fred, used_vintage_cache = _collect_cloud_fred(
+            effective_date=effective_date,
+            fred_key=fred_key,
+            fred_vintage=fred_vintage,
+            historical=historical,
+            errors=errors,
+        )
     else:
-        for series_id, label in FRED_SERIES.items():
-            if series_id in collected_series:
-                continue
-            try:
-                observation = _fetch_fred_csv_observation(series_id, effective_date)
-                if observation:
-                    fred.append({"series": series_id, "label": label, **observation})
-            except Exception as exc:
-                errors.append(f"FRED CSV {series_id}: {exc}")
+        if fred_key:
+            for series_id, label in FRED_SERIES.items():
+                try:
+                    payload = _fetch_json(
+                        FRED_OBSERVATIONS_URL,
+                        params={
+                            "series_id": series_id,
+                            "api_key": fred_key,
+                            "file_type": "json",
+                            "observation_end": effective_date,
+                            "realtime_start": fred_vintage,
+                            "realtime_end": fred_vintage,
+                            "sort_order": "desc",
+                            "limit": 1,
+                        },
+                        timeout=12,
+                    )
+                    observations = payload.get("observations", [])
+                    observation = observations[0] if observations else {}
+                    if observation.get("value") not in (None, "."):
+                        fred.append(
+                            {
+                                "series": series_id,
+                                "label": label,
+                                "date": observation.get("date"),
+                                "value": observation.get("value"),
+                            }
+                        )
+                except Exception as exc:
+                    errors.append(f"FRED {series_id}: {_sanitize_fred_error(exc, fred_key)}")
+        collected_series = {str(item.get("series")) for item in fred}
+        if historical and not fred_key:
+            errors.append("历史 FRED 需要 API Key 才能固定数据 vintage；已跳过当前修订值 CSV。")
+        else:
+            for series_id, label in FRED_SERIES.items():
+                if series_id in collected_series:
+                    continue
+                try:
+                    observation = _fetch_fred_csv_observation(series_id, effective_date)
+                    if observation:
+                        fred.append({"series": series_id, "label": label, **observation})
+                except Exception as exc:
+                    errors.append(f"FRED CSV {series_id}: {exc}")
     try:
         payload = _fetch_json(
             YAHOO_SEARCH_URL,
@@ -1089,11 +1103,145 @@ def collect_macro(
             "news": news,
             "predictionMarkets": markets,
             "polymarketExcludedForHistory": not include_polymarket,
-            "fredVintage": fred_vintage if fred_key else None,
+            "fredVintage": fred_vintage if (fred_key or used_vintage_cache) else None,
             "dataLimitations": errors,
         },
         "sources": sources,
     }
+
+
+def _sanitize_fred_error(exc: Exception, fred_key: str) -> str:
+    extra = (fred_key,) if fred_key else ()
+    return redact_sensitive_text(str(exc), extra_secrets=extra)
+
+
+def _collect_cloud_fred(
+    *,
+    effective_date: str,
+    fred_key: str,
+    fred_vintage: str,
+    historical: bool,
+    errors: list[str],
+) -> tuple[list[dict[str, Any]], bool]:
+    from app.services.market_cache.shared_cache import (
+        FRED_RETAIN_SECONDS,
+        FRED_TTL_SECONDS,
+        fred_cache_key,
+        get_or_fetch_shared,
+        read_fresh_shared,
+        read_stale_shared,
+    )
+
+    fred: list[dict[str, Any]] = []
+    used_vintage_cache = False
+    today_vintage = _fred_today()
+
+    if fred_key:
+        for series_id, label in FRED_SERIES.items():
+            cache_key = fred_cache_key(series_id, effective_date, fred_vintage)
+            last_error: list[str] = []
+
+            def _load_fred_api(
+                sid: str = series_id,
+                lbl: str = label,
+                err_box: list[str] = last_error,
+            ) -> dict[str, Any] | None:
+                try:
+                    payload = _fetch_json(
+                        FRED_OBSERVATIONS_URL,
+                        params={
+                            "series_id": sid,
+                            "api_key": fred_key,
+                            "file_type": "json",
+                            "observation_end": effective_date,
+                            "realtime_start": fred_vintage,
+                            "realtime_end": fred_vintage,
+                            "sort_order": "desc",
+                            "limit": 1,
+                        },
+                        timeout=12,
+                    )
+                except Exception as exc:
+                    err_box.append(_sanitize_fred_error(exc, fred_key))
+                    return None
+                observations = payload.get("observations", []) if isinstance(payload, dict) else []
+                observation = observations[0] if observations else {}
+                value = observation.get("value")
+                obs_date = observation.get("date")
+                if value in (None, ".") or not obs_date:
+                    return None
+                return {
+                    "series": sid,
+                    "label": lbl,
+                    "date": str(obs_date),
+                    "value": str(value),
+                }
+
+            result = get_or_fetch_shared(
+                cache_key,
+                ttl_seconds=FRED_TTL_SECONDS,
+                retain_seconds=FRED_RETAIN_SECONDS,
+                loader=_load_fred_api,
+                extra_secrets=(fred_key,),
+            )
+            if isinstance(result.data, dict) and result.data.get("value") not in (None, "."):
+                fred.append(dict(result.data))
+                used_vintage_cache = True
+            elif last_error:
+                errors.append(f"FRED {series_id}: {last_error[0]}")
+
+    collected_series = {str(item.get("series")) for item in fred}
+    if historical and not fred_key:
+        missing_historical = False
+        for series_id in FRED_SERIES:
+            if series_id in collected_series:
+                continue
+            cache_key = fred_cache_key(series_id, effective_date, fred_vintage)
+            cached = read_fresh_shared(cache_key) or read_stale_shared(cache_key)
+            if (
+                cached is not None
+                and isinstance(cached.data, dict)
+                and cached.data.get("value") not in (None, ".")
+            ):
+                fred.append(dict(cached.data))
+                used_vintage_cache = True
+            else:
+                missing_historical = True
+        if missing_historical:
+            errors.append("历史 FRED 需要 API Key 才能固定数据 vintage；已跳过当前修订值 CSV。")
+    else:
+        for series_id, label in FRED_SERIES.items():
+            if series_id in collected_series:
+                continue
+            cache_key = fred_cache_key(series_id, effective_date, today_vintage)
+            last_error = []
+
+            def _load_fred_csv(
+                sid: str = series_id,
+                lbl: str = label,
+                err_box: list[str] = last_error,
+            ) -> dict[str, Any] | None:
+                try:
+                    observation = _fetch_fred_csv_observation(sid, effective_date)
+                except Exception as exc:
+                    err_box.append(_sanitize_fred_error(exc, fred_key))
+                    return None
+                if not observation:
+                    return None
+                return {"series": sid, "label": lbl, **observation}
+
+            result = get_or_fetch_shared(
+                cache_key,
+                ttl_seconds=FRED_TTL_SECONDS,
+                retain_seconds=FRED_RETAIN_SECONDS,
+                loader=_load_fred_csv,
+            )
+            if isinstance(result.data, dict) and result.data.get("value") not in (None, "."):
+                fred.append(dict(result.data))
+            elif last_error:
+                errors.append(f"FRED CSV {series_id}: {last_error[0]}")
+
+    return fred, used_vintage_cache
 
 
 def _fetch_json(
@@ -1102,8 +1250,17 @@ def _fetch_json(
     params: dict[str, Any] | None = None,
     timeout: int = 10,
 ) -> Any:
-    response = requests.get(url, params=params, headers=REQUEST_HEADERS, timeout=timeout)
+    kwargs: dict[str, Any] = {
+        "params": params,
+        "headers": REQUEST_HEADERS,
+        "timeout": timeout,
+    }
+    if settings.is_cloud_mode():
+        kwargs["allow_redirects"] = False
+    response = requests.get(url, **kwargs)
     try:
+        if settings.is_cloud_mode() and 300 <= getattr(response, "status_code", 200) < 400:
+            raise requests.HTTPError(f"Redirect blocked ({response.status_code})")
         response.raise_for_status()
         return response.json()
     finally:

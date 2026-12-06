@@ -52,6 +52,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { IS_CLOUD_MODE } from "@/lib/app-mode";
 import { useQuotesQuery } from "@/features/charts/queries";
 import { useTradingData } from "@/features/platform/trading-data-context";
 import {
@@ -178,17 +179,23 @@ export function QuantAnalysisView() {
   const runsQuery = useQuery({
     queryKey: ["quant-analysis-runs"],
     queryFn: fetchQuantAnalysisRuns,
+    refetchOnReconnect: true,
+    refetchOnWindowFocus: true,
     refetchInterval: (query) => {
       const runs = query.state.data ?? [];
       return runs.some((run) => ACTIVE_STATUSES.has(run.status)) ? 2_000 : false;
     },
   });
-  const effectiveSelectedRunId = selectedRunId ?? runsQuery.data?.[0]?.id ?? null;
+  const effectiveSelectedRunId = selectedRunId ??
+    (IS_CLOUD_MODE ? runsQuery.data?.find((run) => ACTIVE_STATUSES.has(run.status))?.id : undefined) ??
+    runsQuery.data?.[0]?.id ?? null;
 
   const runQuery = useQuery({
     queryKey: ["quant-analysis-run", effectiveSelectedRunId],
     queryFn: () => fetchQuantAnalysisRun(effectiveSelectedRunId ?? ""),
     enabled: Boolean(effectiveSelectedRunId),
+    refetchOnReconnect: true,
+    refetchOnWindowFocus: true,
     refetchInterval: (query) =>
       query.state.data && ACTIVE_STATUSES.has(query.state.data.status)
         ? 2_000
@@ -371,6 +378,7 @@ export function QuantAnalysisView() {
           <div className="text-sm text-muted-foreground">
             预计 AI 调用 <span className="font-medium text-foreground">{estimatedCalls}</span> 次
           </div>
+          {IS_CLOUD_MODE && <p className="max-w-64 text-xs text-muted-foreground">会使用所选渠道的 API 额度。任务在云端运行，锁屏或关闭页面不会中断。</p>}
           <Button
             onClick={() => submit()}
             disabled={
@@ -623,6 +631,8 @@ function RunWorkspace({
           </CardTitle>
           <CardDescription>
             当前角色：{stageName(run.currentStage)} · 已完成 {completedSteps} 个阶段
+            {IS_CLOUD_MODE && run.actualCalls !== undefined && run.estimatedCalls !== undefined
+              ? ` · AI 调用 ${run.actualCalls} / 预计 ${run.estimatedCalls} 次` : null}
           </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-3">

@@ -6,9 +6,13 @@ import math
 import random
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, time, timedelta, timezone
+import time as time_module
 from typing import Any, Optional
 from urllib import error, parse, request
+from uuid import uuid4
 from zoneinfo import ZoneInfo
+
+from app.core import settings
 
 
 VALID_INTERVALS = {"1m", "5m", "15m", "30m", "60m", "1d", "1wk", "1mo"}
@@ -51,6 +55,13 @@ def get_quotes(
     force_refresh: bool = False,
     allow_sample: bool = False,
 ) -> list[dict[str, Any]]:
+    if settings.is_cloud_mode():
+        return _get_cloud_quotes(
+            symbols,
+            force_refresh=force_refresh,
+            allow_sample=allow_sample,
+        )
+
     tickers = [item["ticker"] for item in symbols]
     provider_quotes = _try_yahoo_quotes(tickers, force_refresh=force_refresh)
     missing_tickers = [ticker for ticker in tickers if ticker not in provider_quotes]
@@ -101,6 +112,14 @@ def get_chart(
         range_ = "1y"
     if interval not in VALID_INTERVALS:
         interval = "1d"
+    if settings.is_cloud_mode():
+        return _get_cloud_chart(
+            ticker,
+            range_,
+            interval,
+            force_refresh=force_refresh,
+            allow_sample=allow_sample,
+        )
     is_intraday = interval not in {"1d", "1wk", "1mo"}
 
     chart = _try_yahoo_chart(
@@ -134,6 +153,271 @@ def get_chart(
             "真实五日分时暂不可用",
         )
 
+    if allow_sample:
+        return _sample_chart(ticker, range_, interval)
+    return _unavailable_chart(ticker, range_, interval, "真实行情暂不可用")
+
+
+def _normalize_quote_previous_close(quote: dict[str, Any]) -> dict[str, Any]:
+    if "previousClose" in quote:
+        return quote
+    price = _finite_number(quote.get("price"))
+    change = _finite_number(quote.get("change"))
+    return {
+        **quote,
+        "previousClose": round(price - change, 6)
+        if price is not None and change is not None and price - change > 0
+        else None,
+    }
+
+
+def _fetch_upstream_quotes_batch(tickers: list[str]) -> dict[str, dict[str, Any]]:
+    if not tickers:
+        return {}
+    provider_quotes = _try_yahoo_quotes(tickers, force_refresh=True)
+    missing_tickers = [ticker for ticker in tickers if ticker not in provider_quotes]
+    if missing_tickers:
+        provider_quotes.update(_try_yfinance_quotes(missing_tickers))
+    missing_tickers = [ticker for ticker in tickers if ticker not in provider_quotes]
+    if missing_tickers:
+        provider_quotes.update(_try_nasdaq_quotes(missing_tickers, force_refresh=True))
+    missing_tickers = [ticker for ticker in tickers if ticker not in provider_quotes]
+    if missing_tickers:
+        from app.services.market_cache.providers import get_fallback_market_provider
+
+        fallback = get_fallback_market_provider()
+        if fallback is not None:
+            for ticker in missing_tickers:
+                try:
+                    quote = fallback.get_quote(ticker)
+                except Exception:
+                    quote = None
+                if quote and quote.get("price") is not None:
+                    provider_quotes[ticker] = quote
+    return {
+        ticker: _normalize_quote_previous_close(quote)
+        for ticker, quote in provider_quotes.items()
+    }
+
+
+def _fetch_single_cloud_quote(ticker: str) -> dict[str, Any] | None:
+    return _fetch_upstream_quotes_batch([ticker]).get(ticker)
+
+
+def _get_cloud_quotes(
+    symbols: list[dict[str, Any]],
+    *,
+    force_refresh: bool = False,
+    allow_sample: bool = False,
+) -> list[dict[str, Any]]:
+    from contextlib import ExitStack
+    from app.core.redis_client import get_sync_redis
+    from app.services.market_cache.shared_cache import (
+        LOCK_RENEW_INTERVAL_SECONDS,
+        LOCK_TTL_SECONDS,
+        CacheResult,
+        LockRenewer,
+        acquire_lock,
+        get_or_fetch_shared,
+        lock_redis_key,
+        quote_cache_key,
+        quote_ttl_seconds,
+        read_fresh_shared,
+        read_stale_shared,
+        release_lock,
+        write_shared_cache,
+    )
+
+    unique_tickers: list[str] = []
+    seen: set[str] = set()
+    for item in symbols:
+        symbol = str(item["ticker"]).strip().upper()
+        if symbol and symbol not in seen:
+            seen.add(symbol)
+            unique_tickers.append(symbol)
+
+    results_by_ticker: dict[str, CacheResult] = {}
+    pending_tickers: list[str] = []
+    for symbol in unique_tickers:
+        if not force_refresh:
+            cached = read_fresh_shared(quote_cache_key(symbol))
+            if cached is not None:
+                results_by_ticker[symbol] = cached
+                continue
+        pending_tickers.append(symbol)
+
+    if pending_tickers:
+        redis = None
+        try:
+            redis = get_sync_redis()
+        except Exception:
+            redis = None
+
+        if redis is None:
+            for symbol in pending_tickers:
+                results_by_ticker[symbol] = get_or_fetch_shared(
+                    quote_cache_key(symbol),
+                    ttl_seconds=quote_ttl_seconds(),
+                    loader=lambda t=symbol: _fetch_single_cloud_quote(t),
+                    force_refresh=force_refresh,
+                )
+        else:
+            held_locks: list[tuple[str, str, str]] = []
+            follower_tickers: list[str] = []
+            for symbol in pending_tickers:
+                cache_key = quote_cache_key(symbol)
+                lock_key = lock_redis_key(cache_key)
+                token = uuid4().hex
+                try:
+                    if acquire_lock(redis, lock_key, token, ttl_seconds=LOCK_TTL_SECONDS):
+                        held_locks.append((symbol, cache_key, token))
+                    else:
+                        follower_tickers.append(symbol)
+                except Exception:
+                    follower_tickers.append(symbol)
+
+            if held_locks:
+                try:
+                    with ExitStack() as stack:
+                        for _, cache_key, token in held_locks:
+                            stack.enter_context(
+                                LockRenewer(
+                                    redis,
+                                    lock_redis_key(cache_key),
+                                    token,
+                                    ttl_seconds=LOCK_TTL_SECONDS,
+                                    renew_interval=LOCK_RENEW_INTERVAL_SECONDS,
+                                )
+                            )
+                        fetch_tickers: list[str] = []
+                        for symbol, cache_key, _ in held_locks:
+                            if not force_refresh:
+                                fresh = read_fresh_shared(cache_key)
+                                if fresh is not None:
+                                    results_by_ticker[symbol] = fresh
+                                    continue
+                            fetch_tickers.append(symbol)
+
+                        if fetch_tickers:
+                            ttl = quote_ttl_seconds()
+                            fetched = _fetch_upstream_quotes_batch(fetch_tickers)
+                            for symbol in fetch_tickers:
+                                quote = fetched.get(symbol)
+                                cache_key = quote_cache_key(symbol)
+                                if quote is not None:
+                                    updated_at = write_shared_cache(
+                                        cache_key,
+                                        quote,
+                                        ttl_seconds=ttl,
+                                    )
+                                    results_by_ticker[symbol] = CacheResult(
+                                        data=quote,
+                                        is_stale=False,
+                                        updated_at=updated_at,
+                                        cache_state="miss_populated",
+                                    )
+                                else:
+                                    stale = read_stale_shared(cache_key)
+                                    results_by_ticker[symbol] = stale if stale is not None else CacheResult(data=None)
+                finally:
+                    for _, cache_key, token in held_locks:
+                        release_lock(redis, lock_redis_key(cache_key), token)
+
+            for symbol in follower_tickers:
+                results_by_ticker[symbol] = get_or_fetch_shared(
+                    quote_cache_key(symbol),
+                    ttl_seconds=quote_ttl_seconds(),
+                    loader=lambda t=symbol: _fetch_single_cloud_quote(t),
+                    force_refresh=force_refresh,
+                )
+
+    quotes: list[dict[str, Any]] = []
+    for item in symbols:
+        raw_ticker = str(item["ticker"])
+        symbol = raw_ticker.strip().upper()
+        result = results_by_ticker.get(symbol)
+        if result is not None and isinstance(result.data, dict):
+            quote = _normalize_quote_previous_close(result.data)
+            quote = {
+                **quote,
+                "is_stale": result.is_stale,
+                "isStale": result.is_stale,
+                **({"updatedAt": result.updated_at} if result.updated_at else {}),
+            }
+        else:
+            quote = _sample_quote(raw_ticker) if allow_sample else _unavailable_quote(raw_ticker)
+        quotes.append(
+            {
+                "ticker": raw_ticker,
+                "name": item["name"],
+                "market": item["market"],
+                **quote,
+            }
+        )
+    return quotes
+
+
+def _get_cloud_chart(
+    ticker: str,
+    range_: str,
+    interval: str,
+    *,
+    force_refresh: bool = False,
+    allow_sample: bool = False,
+) -> dict[str, Any]:
+    from app.services.market_cache.providers import get_fallback_market_provider
+    from app.services.market_cache.shared_cache import (
+        bars_cache_key,
+        bars_ttl_seconds,
+        get_or_fetch_shared,
+    )
+
+    is_intraday = interval not in {"1d", "1wk", "1mo"}
+    upper_ticker = ticker.strip().upper()
+    cache_key = bars_cache_key(upper_ticker, interval, range_)
+    ttl = bars_ttl_seconds(interval)
+
+    def _load_chart() -> Optional[dict[str, Any]]:
+        chart = _try_yahoo_chart(ticker, range_, interval, force_refresh=True)
+        if not chart:
+            chart = _try_yfinance_chart(ticker, range_, interval)
+        if not chart:
+            if is_intraday and range_ == "1d":
+                chart = _try_nasdaq_intraday_chart(ticker, range_, interval, force_refresh=True)
+            elif not is_intraday:
+                chart = _try_nasdaq_chart(ticker, range_, interval, force_refresh=True)
+        if not chart:
+            fallback = get_fallback_market_provider()
+            if fallback is not None:
+                try:
+                    chart = fallback.get_bars(upper_ticker, range_, interval)
+                except Exception:
+                    chart = None
+        if not chart or chart.get("source") in {"unavailable", "sample"} or not chart.get("bars"):
+            return None
+        return chart
+
+    result = get_or_fetch_shared(
+        cache_key,
+        ttl_seconds=ttl,
+        loader=_load_chart,
+        force_refresh=force_refresh,
+    )
+    if isinstance(result.data, dict):
+        return {
+            **result.data,
+            "is_stale": result.is_stale,
+            "isStale": result.is_stale,
+            **({"updatedAt": result.updated_at} if result.updated_at else {}),
+        }
+
+    if is_intraday and range_ == "5d":
+        return _unavailable_chart(
+            ticker,
+            range_,
+            interval,
+            "真实五日分时暂不可用",
+        )
     if allow_sample:
         return _sample_chart(ticker, range_, interval)
     return _unavailable_chart(ticker, range_, interval, "真实行情暂不可用")

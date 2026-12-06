@@ -93,6 +93,12 @@ class QuantRun(Owned, CloudBase):
     completed_at: Mapped[str] = mapped_column(String(64), server_default="")
     updated_at: Mapped[str] = mapped_column(String(64))
 
+    estimated_calls: Mapped[int] = mapped_column(Integer, server_default="0")
+    actual_calls: Mapped[int] = mapped_column(Integer, server_default="0")
+    execution_generation: Mapped[int] = mapped_column(Integer, server_default="1")
+    lease_token: Mapped[str | None] = mapped_column(String(64))
+    lease_expires_at: Mapped[str | None] = mapped_column(String(64))
+
 
 class QuantStep(Owned, CloudBase):
     __tablename__ = "quant_analysis_steps"
@@ -365,3 +371,12 @@ class UserResearchSetting(Owned, CloudBase):
     fred_api_key_mask: Mapped[str] = mapped_column(String(32), server_default="")
     key_version: Mapped[int] = mapped_column(Integer, server_default="1")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class MarketDataCache(CloudBase):
+    __tablename__ = "market_data_cache"
+
+    cache_key: Mapped[str] = mapped_column(String(256), primary_key=True)
+    payload_json: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[str] = mapped_column(String(64))
+    retain_until: Mapped[str] = mapped_column(String(64))
