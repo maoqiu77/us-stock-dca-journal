@@ -83,7 +83,7 @@ def main() -> int:
         if rel in SKIP_FILES:
             continue
 
-        if any(part in rel for part in BLOCKED_PATH_PARTS) and not rel.endswith(".env.example"):
+        if any(part in rel for part in BLOCKED_PATH_PARTS) and not (rel.endswith(".env.example") or rel == ".env.cloud.example"):
             failures.append(f"blocked path: {rel}")
             continue
 

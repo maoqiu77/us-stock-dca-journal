@@ -45,6 +45,18 @@ def get_database_url() -> str:
     return url
 
 
+def should_auto_create_cloud_schema() -> bool:
+    """Disposable SQLite databases can bootstrap; production uses Alembic."""
+    value = os.getenv("CLOUD_AUTO_CREATE_SCHEMA", "").strip().lower()
+    if value in {"1", "true", "yes"}:
+        return True
+    if value in {"0", "false", "no"}:
+        return False
+    if value:
+        raise ValueError("CLOUD_AUTO_CREATE_SCHEMA must be a boolean")
+    return get_database_url().startswith("sqlite:")
+
+
 def get_cors_origins() -> list[str]:
     origins = [] if is_cloud_mode() else [
         f"http://{host}:{port}" for host in ("localhost", "127.0.0.1") for port in (3000, 3001)

@@ -27,9 +27,12 @@ def connect() -> sqlite3.Connection:
 
 def init_db() -> None:
     if use_cloud_db():
-        from app.core.db.engine import init_cloud_db
+        from app.core.db.engine import init_cloud_db, verify_cloud_schema
 
-        init_cloud_db()
+        if settings.should_auto_create_cloud_schema():
+            init_cloud_db()
+        else:
+            verify_cloud_schema()
         return
     with connect() as connection:
         from app.modules.ai_journal.migration import backup_before_upgrade

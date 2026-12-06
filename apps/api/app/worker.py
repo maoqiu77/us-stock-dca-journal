@@ -130,6 +130,7 @@ class WorkerSettings:
     redis_settings = _worker_redis_settings()
     max_jobs = settings.get_worker_max_jobs()
     job_timeout = DEFAULT_JOB_TIMEOUT_SECONDS
+    health_check_interval = 30
     max_tries = 1
     on_startup = on_startup
     on_shutdown = on_shutdown

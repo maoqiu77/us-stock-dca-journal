@@ -1,0 +1,141 @@
+x-api-image: &api-image
+  image: ${CLOUD_API_IMAGE:-stock-platform-api:local}
+  build:
+    context: .
+    dockerfile: apps/api/Dockerfile
+  networks: [app_net]
+
+x-db-env: &db-env
+  APP_MODE: cloud
+  CLOUD_AUTO_CREATE_SCHEMA: '0'
+  DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in the cloud env file}
+
+x-runtime-env: &runtime-env
+  <<: *db-env
+  REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+  ENCRYPTION_MASTER_KEY: ${ENCRYPTION_MASTER_KEY:?Set ENCRYPTION_MASTER_KEY in the cloud env file}
+  ENCRYPTION_PREVIOUS_MASTER_KEYS: ${ENCRYPTION_PREVIOUS_MASTER_KEYS:-}
+  ENCRYPTION_KEY_VERSION: ${ENCRYPTION_KEY_VERSION:-1}
+  FALLBACK_MARKET_DATA_API_KEY: ${FALLBACK_MARKET_DATA_API_KEY:-}
+  FALLBACK_MARKET_DATA_PROVIDER: ${FALLBACK_MARKET_DATA_PROVIDER:-finnhub}
+  DEFAULT_FRED_API_KEY: ${DEFAULT_FRED_API_KEY:-}
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ['80:80', '443:443', '443:443/udp']
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?Set APP_DOMAIN in the cloud env file}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      web: {condition: service_healthy}
+      api: {condition: service_healthy}
+    networks: [app_net]
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        NEXT_PUBLIC_APP_MODE: cloud
+        NEXT_PUBLIC_FIREBASE_API_KEY: ${NEXT_PUBLIC_FIREBASE_API_KEY:-}
+        NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: ${NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN:-}
+        NEXT_PUBLIC_FIREBASE_PROJECT_ID: ${NEXT_PUBLIC_FIREBASE_PROJECT_ID:-}
+        NEXT_PUBLIC_FIREBASE_APP_ID: ${NEXT_PUBLIC_FIREBASE_APP_ID:-}
+    restart: unless-stopped
+    expose: ['3000']
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/manifest.json').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks: [app_net]
+
+  migrate:
+    <<: *api-image
+    command: [alembic, upgrade, head]
+    restart: 'no'
+    environment: *db-env
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  api:
+    <<: *api-image
+    restart: unless-stopped
+    expose: ['8000']
+    environment:
+      <<: *runtime-env
+      APP_DOMAIN: ${APP_DOMAIN}
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-}
+      FIREBASE_CREDENTIALS_JSON: ${FIREBASE_CREDENTIALS_JSON:-}
+      QUANT_MAX_ACTIVE_RUNS_PER_USER: ${QUANT_MAX_ACTIVE_RUNS_PER_USER:-2}
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, curl, -fsS, -o, /dev/null, 'http://127.0.0.1:8000/api/health']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  worker:
+    <<: *api-image
+    command: [arq, app.worker.WorkerSettings]
+    restart: unless-stopped
+    environment:
+      <<: *runtime-env
+      ARQ_WORKER_MAX_JOBS: ${ARQ_WORKER_MAX_JOBS:-4}
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, arq, --check, app.worker.WorkerSettings]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-dca_journal}
+      POSTGRES_USER: ${POSTGRES_USER:-dca_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the cloud env file}
+    volumes: [postgres_data:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks: [app_net]
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # Queue and cancellation metadata must not be evicted like market quotes.
+    command: [redis-server, --appendonly, 'yes', --maxmemory, 256mb, --maxmemory-policy, noeviction]
+    volumes: [redis_data:/data]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [app_net]
+
+volumes:
+  caddy_data:
+  caddy_config:
+  postgres_data:
+  redis_data:
+
+networks:
+  # Unpublished app ports are private; API/Worker still require outbound TLS.
+  app_net:
+    driver: bridge

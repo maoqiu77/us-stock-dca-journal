@@ -19,6 +19,7 @@ venv/
 .env
 .env.*
 !.env.example
+!/.env.cloud.example
 apps/**/.env
 apps/**/.env.*
 !apps/**/.env.example
