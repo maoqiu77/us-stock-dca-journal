@@ -131,6 +131,11 @@ def require_local_mode() -> None:
         raise HTTPException(403, "云端模式下已禁用该本地专属操作。")
 
 
-def require_cloud_byok_ready() -> None:
+def require_cloud_mode() -> None:
+    if not settings.is_cloud_mode():
+        raise HTTPException(404, "此接口仅适用于云端模式。")
+
+
+def require_cloud_async_queue_ready() -> None:
     if settings.is_cloud_mode():
-        raise HTTPException(503, "云端 AI 密钥加密存储与安全网关将在阶段二启用，当前版本暂不支持在云端保存密钥或发起外部 AI 调用。")
+        raise HTTPException(503, "云端异步队列将在阶段三启用。")

@@ -66,3 +66,18 @@ def get_firebase_credentials_json() -> str:
 
 def get_firebase_credentials_path() -> str:
     return os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "").strip()
+
+
+def get_encryption_master_key() -> str:
+    return os.getenv("ENCRYPTION_MASTER_KEY", "").strip()
+
+
+def get_encryption_previous_keys() -> list[str]:
+    return [key.strip() for key in os.getenv("ENCRYPTION_PREVIOUS_MASTER_KEYS", "").split(",") if key.strip()]
+
+
+def get_encryption_key_version() -> int:
+    version = int(os.getenv("ENCRYPTION_KEY_VERSION", "1"))
+    if not 1 <= version <= 2_147_483_647:
+        raise ValueError("ENCRYPTION_KEY_VERSION must be a positive database integer")
+    return version

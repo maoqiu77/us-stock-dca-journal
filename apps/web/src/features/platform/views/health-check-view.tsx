@@ -7,6 +7,7 @@ import {
   WifiIcon,
 } from "lucide-react";
 
+import { IS_CLOUD_MODE } from "@/lib/app-mode";
 import { Badge } from "@/components/ui/badge";
 import {
   Card,
@@ -41,7 +42,7 @@ export function HealthCheckView() {
 
   return (
     <div className="flex flex-col gap-3">
-      <SoftwareUpdateCard />
+      {!IS_CLOUD_MODE && <SoftwareUpdateCard />}
       <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_360px]">
         <div className="grid gap-3">
           <Card>
@@ -56,7 +57,7 @@ export function HealthCheckView() {
               <Table>
                 <TableBody>
                   <HealthRow
-                    label="本地 API / SQLite"
+                    label={IS_CLOUD_MODE ? "云端 API" : "本地 API / SQLite"}
                     value={apiOnline ? "在线" : statusLabel(storageStatus)}
                     status={apiOnline ? "ok" : "warn"}
                   />
@@ -137,7 +138,7 @@ export function HealthCheckView() {
                 <BotIcon />
                 AI 接口
               </CardTitle>
-              <CardDescription>OpenAI-compatible API 配置</CardDescription>
+              <CardDescription>{IS_CLOUD_MODE ? "当前对话渠道" : "OpenAI-compatible API 配置"}</CardDescription>
             </CardHeader>
             <CardContent>
               <Table>
@@ -159,7 +160,7 @@ export function HealthCheckView() {
                   />
                   <HealthRow
                     label="密钥"
-                    value={aiSettingsQuery.data?.hasApiKey ? "已保存本地密钥" : "未保存"}
+                    value={aiSettingsQuery.data?.hasApiKey ? (IS_CLOUD_MODE ? "已加密保存" : "已保存本地密钥") : "未保存"}
                     status={aiSettingsQuery.data?.hasApiKey ? "ok" : "warn"}
                   />
                 </TableBody>
@@ -178,7 +179,7 @@ export function HealthCheckView() {
             <CardContent>
               <Table>
                 <TableBody>
-                  <HealthRow label="私有数据" value="storage/local/app.db" status="ok" />
+                  <HealthRow label="私有数据" value={IS_CLOUD_MODE ? "按账号隔离" : "storage/local/app.db"} status="ok" />
                   <HealthRow label="公开模板" value="storage/templates" status="ok" />
                   <HealthRow label="AI 发送前确认" value="已启用" status="ok" />
                 </TableBody>

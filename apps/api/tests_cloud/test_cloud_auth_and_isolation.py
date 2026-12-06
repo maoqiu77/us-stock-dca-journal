@@ -8,6 +8,7 @@ from unittest.mock import patch
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
+from cryptography.fernet import Fernet
 from sqlalchemy import inspect
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.schema import CreateIndex, CreateTable
@@ -39,6 +40,7 @@ class CloudApiTest(TestCase):
         self.local_path.write_bytes(b"synthetic local sentinel")
         env = patch.dict("os.environ", {
             "APP_MODE": "cloud", "FIREBASE_PROJECT_ID": PROJECT,
+            "ENCRYPTION_MASTER_KEY": Fernet.generate_key().decode(),
             "DATABASE_URL": f"sqlite:///{Path(tmp.name) / 'cloud.db'}",
         })
         env.start()
@@ -83,13 +85,8 @@ class CloudApiTest(TestCase):
     def test_local_operations_and_unready_byok_are_disabled(self):
         local_only = [("GET", "/api/update/check"), ("GET", "/api/update/status"), ("POST", "/api/update/start"),
                       ("POST", "/api/local-backup")]
-        byok = [("PUT", "/api/ai-settings"), ("POST", "/api/ai-settings/test"),
-                ("PUT", "/api/research-settings"), ("POST", "/api/research-settings/fred/test"),
-                ("POST", "/api/ai-advice/generate"), ("POST", "/api/ai-advice/chat"),
-                ("POST", "/api/position-import/recognize"), ("POST", "/api/quant-analysis/runs"),
+        byok = [("POST", "/api/quant-analysis/runs"),
                 ("POST", "/api/quant-analysis/runs/synthetic/resume"),
-                ("POST", "/api/quant-analysis/runs/synthetic/reflection"),
-                ("POST", "/api/ai-journal/sessions"), ("POST", "/api/ai-journal/sessions/synthetic/turns"),
                 ("POST", "/api/ai-journal/agent-capabilities/test")]
         for routes, code in ((local_only, 403), (byok, 503)):
             for method, url in routes:
@@ -98,8 +95,8 @@ class CloudApiTest(TestCase):
                     self.assertEqual(self.request(method, url, account=None, **args).status_code, 401)
                     self.assertEqual(self.request(method, url, **args).status_code, code)
         fixture_value = "synthetic-setting-value"
-        self.assertEqual(self.request("PUT", "/api/ai-settings", json={"apiKey": fixture_value}).status_code, 503)
-        self.assertEqual(self.request("PUT", "/api/research-settings", json={"fredApiKey": fixture_value}).status_code, 503)
+        self.assertEqual(self.request("PUT", "/api/ai-settings", json={"apiKey": fixture_value}).status_code, 400)
+        self.assertEqual(self.request("PUT", "/api/research-settings", json={"fredApiKey": fixture_value}).status_code, 200)
         with auth.use_user(auth.CurrentUser(USER_A, "")):
             self.assertIsNone(database.get_state_payload("ai_settings_v1"))
             self.assertIsNone(database.get_state_payload("research_settings_v1"))
@@ -239,6 +236,11 @@ class CloudSchemaTest(TestCase):
             url = f"sqlite:///{Path(directory) / 'migration.db'}"
             conf = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
             with patch.dict("os.environ", {"DATABASE_URL": url}):
+                command.upgrade(conf, "0001_initial_cloud_schema")
+                self.assertFalse(inspect(get_engine(url)).has_table("user_ai_providers"))
+                command.upgrade(conf, "head")
+                command.downgrade(conf, "0001_initial_cloud_schema")
+                self.assertFalse(inspect(get_engine(url)).has_table("user_ai_routing"))
                 command.upgrade(conf, "head")
                 command.upgrade(conf, "head")
                 inspector = inspect(get_engine(url))

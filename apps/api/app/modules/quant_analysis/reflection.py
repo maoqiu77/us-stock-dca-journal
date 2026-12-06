@@ -6,6 +6,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from app.core.database import use_cloud_db
 from app.modules.ai_settings import (
     OpenAICompatibleRequestError,
     call_openai_compatible_completion,
@@ -50,7 +51,15 @@ def generate_reflection(run_id: str, *, today: str | None = None) -> dict[str, A
         or ""
     ).strip()
     api_key = str(settings.get("apiKey") or "").strip()
-    if not (base_url and model and api_key):
+    complete = call_openai_compatible_completion
+    if use_cloud_db():
+        from app.modules.cloud_byok.runtime import complete_config, resolve_scenario_runtime
+
+        config = resolve_scenario_runtime('quant')
+
+        def complete(**kwargs):
+            return complete_config(config, messages=kwargs['messages'], response_format='json', max_tokens=QUANT_AI_MAX_OUTPUT_TOKENS)
+    elif not (base_url and model and api_key):
         raise HTTPException(status_code=400, detail="请先配置完整的 AI 接口。")
     performance = calculate_five_day_performance(
         run["ticker"], run["effectiveDate"]
@@ -82,7 +91,7 @@ def generate_reflection(run_id: str, *, today: str | None = None) -> dict[str, A
         },
     ]
     try:
-        completion = call_openai_compatible_completion(
+        completion = complete(
             provider=settings.get("provider", "custom"),
             protocol=settings.get("protocol", "auto"),
             base_url=base_url,
@@ -95,7 +104,7 @@ def generate_reflection(run_id: str, *, today: str | None = None) -> dict[str, A
         try:
             review = parse_structured_response(completion["content"])
         except (ValueError, json.JSONDecodeError):
-            repaired = call_openai_compatible_completion(
+            repaired = complete(
                 provider=settings.get("provider", "custom"),
                 protocol=settings.get("protocol", "auto"),
                 base_url=base_url,

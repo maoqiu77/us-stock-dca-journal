@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query
-from app.core.auth import require_cloud_byok_ready
+from app.core.auth import require_cloud_async_queue_ready
 from typing import Optional
 from .models import ConfirmRequest, DeleteNoteRequest, NoteRequest, PreviewRequest, QuantLinkRequest, AgentCapabilityTestRequest
 from .service import JournalService
@@ -38,7 +38,7 @@ def agent_capabilities():
             'adapter_version':capability.adapter_version, 'protocols':matrix}
 
 
-@router.post('/agent-capabilities/test', dependencies=[Depends(require_cloud_byok_ready)])
+@router.post('/agent-capabilities/test', dependencies=[Depends(require_cloud_async_queue_ready)])
 def test_agent_capability(payload: AgentCapabilityTestRequest):
     import asyncio
     from .agent.store import AgentStore
@@ -101,7 +101,7 @@ def preview(payload: PreviewRequest):
     return _service.preview(payload)
 
 
-@router.post('/sessions', dependencies=[Depends(require_cloud_byok_ready)])
+@router.post('/sessions')
 def confirm(payload: ConfirmRequest):
     return _service.confirm(payload)
 
@@ -116,7 +116,7 @@ def snapshot_session(snapshot_id: str):
     return _store.session_for_snapshot(snapshot_id)
 
 
-@router.post('/sessions/{session_id}/turns', dependencies=[Depends(require_cloud_byok_ready)])
+@router.post('/sessions/{session_id}/turns')
 def turn(session_id: str, payload: ConfirmRequest):
     return _service.confirm(payload, session_id)
 

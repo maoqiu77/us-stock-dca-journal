@@ -5,6 +5,7 @@ import os
 import sys
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
+from app.core import settings as app_settings
 from app.modules.ai_settings import normalize_openai_base_url
 from .capabilities import ModelCapability
 
@@ -49,6 +50,8 @@ def endpoint_for(settings, endpoint):
 
 
 def ready(settings, capability):
+    if app_settings.is_cloud_mode():
+        return False
     from ..service import model_fingerprint
     try:
         capability = ModelCapability.model_validate(capability)

@@ -9,9 +9,15 @@ branch_labels = None
 depends_on = None
 
 
+BYOK_TABLES = {"user_ai_providers", "user_ai_routing", "user_research_settings"}
+
+def _tables():
+    return [table for table in CloudBase.metadata.sorted_tables if table.name not in BYOK_TABLES]
+
+
 def upgrade() -> None:
-    CloudBase.metadata.create_all(op.get_bind(), checkfirst=not context.is_offline_mode())
+    CloudBase.metadata.create_all(op.get_bind(), tables=_tables(), checkfirst=not context.is_offline_mode())
 
 
 def downgrade() -> None:
-    CloudBase.metadata.drop_all(op.get_bind(), checkfirst=not context.is_offline_mode())
+    CloudBase.metadata.drop_all(op.get_bind(), tables=_tables(), checkfirst=not context.is_offline_mode())

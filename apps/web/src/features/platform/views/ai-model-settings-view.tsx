@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { BotIcon, ChevronDownIcon, KeyRoundIcon, SaveIcon } from "lucide-react";
 import * as React from "react";
 
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { CloudAiProvidersView } from "./cloud-ai-providers-view";
 import { IS_CLOUD_MODE } from "@/lib/app-mode";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -30,7 +30,7 @@ type Draft = Partial<AiSettingsInput>;
 
 export function AiModelSettingsView() {
   if (IS_CLOUD_MODE) {
-    return <Alert><AlertTitle>云端 AI 配置暂未开放</AlertTitle><AlertDescription>密钥加密和安全网关将在下一阶段启用。请暂时不要提交 AI 或 FRED 密钥。</AlertDescription></Alert>;
+    return <div className="grid gap-3 xl:grid-cols-2 xl:items-start"><CloudAiProvidersView /><ResearchSettingsCard /></div>;
   }
   return (
     <div className="grid gap-3 xl:grid-cols-2 xl:items-start">

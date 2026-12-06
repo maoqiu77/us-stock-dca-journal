@@ -4,6 +4,7 @@ import * as React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DatabaseZapIcon, KeyRoundIcon, SaveIcon } from "lucide-react";
 
+import { IS_CLOUD_MODE } from "@/lib/app-mode";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -44,7 +45,7 @@ export function ResearchSettingsCard() {
       queryClient.setQueryData(["research-settings"], settings);
       setFredApiKey("");
       setClearFredApiKey(false);
-      setMessage("FRED 设置已保存到本地。");
+      setMessage(IS_CLOUD_MODE ? "FRED 密钥已加密保存。" : "FRED 设置已保存到本地。");
     },
     onError: (error) => setMessage(error.message),
   });
@@ -61,7 +62,7 @@ export function ResearchSettingsCard() {
           <DatabaseZapIcon />
           研究数据设置
         </CardTitle>
-        <CardDescription>FRED 宏观序列的本地访问密钥</CardDescription>
+        <CardDescription>{IS_CLOUD_MODE ? "FRED 宏观序列的云端加密密钥" : "FRED 宏观序列的本地访问密钥"}</CardDescription>
         <Badge variant={settingsQuery.data?.hasFredApiKey ? "secondary" : "outline"}>
           {settingsQuery.data?.hasFredApiKey ? "FRED 已配置" : "FRED 未配置"}
         </Badge>
@@ -92,7 +93,7 @@ export function ResearchSettingsCard() {
             />
             <FieldContent>
               <FieldTitle>清空已保存密钥</FieldTitle>
-              <FieldDescription>只清除本地数据库中的 FRED Key。</FieldDescription>
+              <FieldDescription>{IS_CLOUD_MODE ? "清除当前账号的 FRED Key。" : "只清除本地数据库中的 FRED Key。"}</FieldDescription>
             </FieldContent>
           </Field>
           <div className="grid gap-2 sm:grid-cols-2">

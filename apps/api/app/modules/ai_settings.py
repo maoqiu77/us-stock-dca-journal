@@ -10,7 +10,7 @@ import requests
 from fastapi import HTTPException
 from openai import APIConnectionError, OpenAI, OpenAIError
 
-from app.core.database import get_state_payload, set_state_payload
+from app.core.database import get_state_payload, set_state_payload, use_cloud_db
 from app.modules.ai_providers import PROVIDERS, PROVIDER_BY_ID, PROTOCOLS, build_anthropic_payload
 from app.modules.privacy_policy import ensure_ai_inference_allowed
 
@@ -39,6 +39,10 @@ DEFAULT_AI_SETTINGS: dict[str, Any] = {
 
 
 def load_ai_settings() -> dict[str, Any]:
+    if use_cloud_db():
+        from app.modules.cloud_byok.runtime import load_cloud_legacy_ai_settings
+
+        return load_cloud_legacy_ai_settings()
     payload = get_state_payload(APP_STATE_KEY)
     if not payload:
         return sanitize_ai_settings({})
@@ -57,6 +61,10 @@ def save_ai_settings(settings: dict[str, Any]) -> dict[str, Any]:
 
 
 def get_ai_settings_public() -> dict[str, Any]:
+    if use_cloud_db():
+        from app.modules.cloud_byok.runtime import get_cloud_legacy_ai_settings_public
+
+        return get_cloud_legacy_ai_settings_public()
     settings = load_ai_settings()
     return public_ai_settings(settings)
 
@@ -101,12 +109,20 @@ def resolve_ai_settings(payload: dict[str, Any], current: dict[str, Any]) -> dic
 
 
 def update_ai_settings(payload: dict[str, Any]) -> dict[str, Any]:
+    if use_cloud_db():
+        from app.modules.cloud_byok.runtime import update_cloud_legacy_ai_settings
+
+        return update_cloud_legacy_ai_settings(payload)
     settings = resolve_ai_settings(payload, load_ai_settings())
     settings["updatedAt"] = beijing_timestamp()
     return public_ai_settings(save_ai_settings(settings))
 
 
 def test_ai_settings_connection(payload: dict[str, Any]) -> dict[str, Any]:
+    if use_cloud_db():
+        from app.modules.cloud_byok.runtime import test_cloud_legacy_ai_settings
+
+        return test_cloud_legacy_ai_settings(payload)
     current = resolve_ai_settings(payload, load_ai_settings())
     base_url = current["baseUrl"]
     api_key = current["apiKey"]
@@ -362,6 +378,11 @@ def call_openai_compatible_completion(
     reasoning_effort: str | None = None,
     _connection_probe: bool = False,
 ) -> dict[str, str]:
+    if use_cloud_db():
+        from app.modules.cloud_byok.runtime import complete_legacy
+
+        return complete_legacy(base_url=base_url, model=model, api_key=api_key, messages=messages, timeout=timeout,
+                               max_output_tokens=max_output_tokens, reasoning_effort=reasoning_effort)
     _check_completion_policy(messages, _connection_probe)
     normalized_base_url, detected_endpoint = normalize_openai_base_url(base_url)
     endpoint_preference = preferred_endpoint or detected_endpoint

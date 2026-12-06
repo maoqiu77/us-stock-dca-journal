@@ -5,6 +5,7 @@ import re
 from typing import Any
 
 from fastapi import HTTPException
+from app.core.database import use_cloud_db
 from app.modules.privacy_policy import ensure_ai_inference_allowed
 
 from app.modules.ai_settings import (
@@ -46,10 +47,25 @@ REPAIR_PROMPT = """你刚才的结果无法被导入。请仅重新输出一个�
 def recognize_position_screenshot(image_data_url: str, mode: str = "auto") -> dict[str, object]:
     ensure_ai_inference_allowed()
     validate_image_data_url(image_data_url)
-    settings = load_ai_settings()
-    model = str(settings.get("simpleModel") or settings.get("model") or "").strip()
-    if not settings.get("baseUrl") or not model or not settings.get("apiKey"):
-        raise HTTPException(status_code=400, detail="请先在数据管理中配置并测试 AI 接口。")
+    if use_cloud_db():
+        from app.modules.cloud_byok.runtime import complete_config, resolve_scenario_runtime
+
+        config = resolve_scenario_runtime('vision')
+
+        def complete(messages):
+            return complete_config(config, messages=messages, response_format='json', timeout=AI_TIMEOUT_SECONDS)
+    else:
+        settings = load_ai_settings()
+        model = str(settings.get("simpleModel") or settings.get("model") or "").strip()
+        if not settings.get("baseUrl") or not model or not settings.get("apiKey"):
+            raise HTTPException(status_code=400, detail="请先在数据管理中配置并测试 AI 接口。")
+
+        def complete(messages):
+            return call_openai_compatible_completion(
+                provider=settings.get("provider", "custom"), protocol=settings.get("protocol", "auto"),
+                base_url=str(settings["baseUrl"]), model=model, api_key=str(settings["apiKey"]),
+                messages=messages, timeout=AI_TIMEOUT_SECONDS,
+            )
 
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
@@ -65,15 +81,7 @@ def recognize_position_screenshot(image_data_url: str, mode: str = "auto") -> di
         },
     ]
     try:
-        completion = call_openai_compatible_completion(
-            provider=settings.get("provider", "custom"),
-            protocol=settings.get("protocol", "auto"),
-            base_url=str(settings["baseUrl"]),
-            model=model,
-            api_key=str(settings["apiKey"]),
-            messages=messages,
-            timeout=AI_TIMEOUT_SECONDS,
-        )
+        completion = complete(messages)
     except OpenAICompatibleRequestError as exc:
         raise HTTPException(status_code=502, detail=f"AI 图片识别失败：{exc}") from exc
 
@@ -94,19 +102,11 @@ def recognize_position_screenshot(image_data_url: str, mode: str = "auto") -> di
     )
     if not expected_rows_found:
         try:
-            completion = call_openai_compatible_completion(
-                provider=settings.get("provider", "custom"),
-                protocol=settings.get("protocol", "auto"),
-                base_url=str(settings["baseUrl"]),
-                model=model,
-                api_key=str(settings["apiKey"]),
-                messages=[
-                    *messages,
-                    {"role": "assistant", "content": completion["content"]},
-                    {"role": "user", "content": REPAIR_PROMPT},
-                ],
-                timeout=AI_TIMEOUT_SECONDS,
-            )
+            completion = complete([
+                *messages,
+                {"role": "assistant", "content": completion["content"]},
+                {"role": "user", "content": REPAIR_PROMPT},
+            ])
             parsed = parse_json_object(completion["content"])
         except (OpenAICompatibleRequestError, ValueError) as exc:
             raise HTTPException(

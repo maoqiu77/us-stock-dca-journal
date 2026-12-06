@@ -20,7 +20,7 @@ from app.api_models import (
     UpdateStartRequest,
     UserDataImportRequest,
 )
-from app.core.auth import get_active_user, get_current_user, require_cloud_byok_ready, require_local_mode
+from app.core.auth import get_active_user, get_current_user, require_cloud_async_queue_ready, require_local_mode
 from app.core.database import init_db
 from app.modules.ai_advice import (
     create_ai_chat_reply,
@@ -68,6 +68,12 @@ from app.core import settings
 from fastapi.responses import FileResponse, JSONResponse, Response
 import uuid
 
+from app.modules.cloud_byok.router import router as cloud_byok_router
+from app.services.security.log_filter import install_log_redaction_filter
+
+if settings.is_cloud_mode():
+    install_log_redaction_filter()
+
 
 app = FastAPI(title="Stock Trading Platform API", version=get_runtime_info().version)
 
@@ -80,7 +86,8 @@ app.add_middleware(
 )
 authorized = [Depends(get_current_user)]
 local_only = [*authorized, Depends(require_local_mode)]
-with_byok = [*authorized, Depends(require_cloud_byok_ready)]
+with_async_queue = [*authorized, Depends(require_cloud_async_queue_ready)]
+app.include_router(cloud_byok_router, dependencies=authorized)
 app.include_router(market_board_router, dependencies=authorized)
 app.include_router(ai_journal_router, dependencies=authorized)
 app.include_router(user_records_router, dependencies=authorized)
@@ -92,6 +99,16 @@ async def validation_error(request: Request, error: RequestValidationError) -> R
         return JSONResponse(status_code=422, content={"detail": "请求参数格式有误。"})
     return await request_validation_exception_handler(request, error)
 
+@app.middleware("http")
+async def protect_cloud_errors(request, call_next):
+    if not settings.is_cloud_mode():
+        return await call_next(request)
+    try:
+        return await call_next(request)
+    except Exception:
+        return JSONResponse(status_code=500, content={"detail": "服务暂时无法处理该请求。"})
+
+
 _runtime_lock = None
 
 
@@ -99,6 +116,10 @@ _runtime_lock = None
 def on_startup() -> None:
     global _runtime_lock
     if settings.is_cloud_mode():
+        from app.services.security.crypto import validate_encryption_config
+
+        install_log_redaction_filter()
+        validate_encryption_config()
         init_db()
         return
     _runtime_lock = runtime_lock(settings.DATA_HOME.resolve())
@@ -299,12 +320,12 @@ def create_ai_advice_draft(payload: AiAdviceBriefRequest) -> dict[str, object]:
     return create_local_ai_advice_draft(payload.brief)
 
 
-@app.post("/api/ai-advice/generate", dependencies=with_byok)
+@app.post("/api/ai-advice/generate", dependencies=authorized)
 def generate_ai_advice(payload: AiAdviceBriefRequest) -> dict[str, object]:
     return create_external_ai_advice(payload.brief)
 
 
-@app.post("/api/ai-advice/chat", dependencies=with_byok)
+@app.post("/api/ai-advice/chat", dependencies=authorized)
 def ai_advice_chat(payload: AiAdviceChatRequest) -> dict[str, object]:
     return create_ai_chat_reply(payload.prompt)
 
@@ -314,7 +335,7 @@ def clear_ai_advice_chat() -> dict[str, object]:
     return clear_today_ai_advice_chat()
 
 
-@app.post("/api/position-import/recognize", dependencies=with_byok)
+@app.post("/api/position-import/recognize", dependencies=authorized)
 def position_import_recognize(payload: PositionScreenshotRequest) -> dict[str, object]:
     return recognize_position_screenshot(payload.imageDataUrl, payload.mode)
 
@@ -324,17 +345,17 @@ def ai_settings() -> dict[str, object]:
     return get_ai_settings_public()
 
 
-@app.put("/api/ai-settings", dependencies=with_byok)
+@app.put("/api/ai-settings", dependencies=authorized)
 def put_ai_settings(payload: AiSettingsUpdateRequest) -> dict[str, object]:
     return update_ai_settings(payload.model_dump(exclude_none=True))
 
 
-@app.post("/api/ai-settings/test", dependencies=with_byok)
+@app.post("/api/ai-settings/test", dependencies=authorized)
 def test_ai_settings(payload: AiSettingsTestRequest) -> dict[str, object]:
     return test_ai_settings_connection(payload.model_dump(exclude_none=True))
 
 
-@app.post("/api/quant-analysis/runs", dependencies=with_byok)
+@app.post("/api/quant-analysis/runs", dependencies=with_async_queue)
 def create_quant_analysis_run(payload: QuantAnalysisRunRequest) -> dict[str, object]:
     return quant_analysis_manager.submit(payload)
 
@@ -369,12 +390,12 @@ def cancel_quant_analysis_run(run_id: str) -> dict[str, object]:
     return quant_analysis_manager.cancel(run_id)
 
 
-@app.post("/api/quant-analysis/runs/{run_id}/resume", dependencies=with_byok)
+@app.post("/api/quant-analysis/runs/{run_id}/resume", dependencies=with_async_queue)
 def resume_quant_analysis_run(run_id: str) -> dict[str, object]:
     return quant_analysis_manager.resume(run_id)
 
 
-@app.post("/api/quant-analysis/runs/{run_id}/reflection", dependencies=with_byok)
+@app.post("/api/quant-analysis/runs/{run_id}/reflection", dependencies=authorized)
 def reflect_quant_analysis_run(run_id: str) -> dict[str, object]:
     return quant_analysis_manager.reflect(run_id)
 
@@ -384,11 +405,11 @@ def research_settings() -> dict[str, object]:
     return get_research_settings_public()
 
 
-@app.put("/api/research-settings", dependencies=with_byok)
+@app.put("/api/research-settings", dependencies=authorized)
 def put_research_settings(payload: ResearchSettingsUpdateRequest) -> dict[str, object]:
     return update_research_settings(payload.model_dump(exclude_none=True))
 
 
-@app.post("/api/research-settings/fred/test", dependencies=with_byok)
+@app.post("/api/research-settings/fred/test", dependencies=authorized)
 def test_research_fred(payload: ResearchSettingsTestRequest) -> dict[str, object]:
     return test_fred_connection(payload.model_dump(exclude_none=True))

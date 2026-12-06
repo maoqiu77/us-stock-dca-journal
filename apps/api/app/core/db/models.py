@@ -1,4 +1,8 @@
 """Schema for cloud databases. The existing local SQLite schema stays separate."""
+from datetime import datetime
+
+from sqlalchemy import Boolean, DateTime, JSON, Uuid, func, true
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy import ForeignKey, ForeignKeyConstraint, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -312,3 +316,52 @@ class BoardPremium(CloudBase):
     trade_date: Mapped[str] = mapped_column(String(64), primary_key=True)
     premium: Mapped[str] = mapped_column(String(64))
     is_final: Mapped[int] = mapped_column(Integer, server_default="0")
+
+
+class UserAiProvider(Owned, CloudBase):
+    __tablename__ = "user_ai_providers"
+    __table_args__ = (Index("idx_user_ai_providers_user", "user_id"),)
+
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True)
+    display_name: Mapped[str] = mapped_column(String(100))
+    preset_vendor: Mapped[str] = mapped_column(String(50))
+    api_format: Mapped[str] = mapped_column(String(32))
+    base_url: Mapped[str] = mapped_column(String(512))
+    api_key_encrypted: Mapped[str] = mapped_column(Text)
+    api_key_mask: Mapped[str] = mapped_column(String(32))
+    default_model: Mapped[str] = mapped_column(String(128))
+    available_models: Mapped[list] = mapped_column(JSON().with_variant(JSONB(), "postgresql"), server_default="[]")
+    capabilities: Mapped[dict] = mapped_column(JSON().with_variant(JSONB(), "postgresql"), server_default="{}")
+    max_concurrency: Mapped[int] = mapped_column(Integer, server_default="3")
+    key_version: Mapped[int] = mapped_column(Integer, server_default="1")
+    is_active: Mapped[bool] = mapped_column(Boolean, server_default=true())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class UserAiRouting(Owned, CloudBase):
+    __tablename__ = "user_ai_routing"
+    __table_args__ = tuple(
+        ForeignKeyConstraint(["user_id", f"{slot}_provider_id"], ["user_ai_providers.user_id", "user_ai_providers.id"],
+                             name=f"fk_routing_{slot}_provider")
+        for slot in ("chat", "vision", "quant", "quant_fast")
+    )
+
+    chat_provider_id: Mapped[str | None] = mapped_column(Uuid(as_uuid=False))
+    vision_provider_id: Mapped[str | None] = mapped_column(Uuid(as_uuid=False))
+    quant_provider_id: Mapped[str | None] = mapped_column(Uuid(as_uuid=False))
+    quant_fast_provider_id: Mapped[str | None] = mapped_column(Uuid(as_uuid=False))
+    chat_model: Mapped[str | None] = mapped_column(String(128))
+    vision_model: Mapped[str | None] = mapped_column(String(128))
+    quant_model: Mapped[str | None] = mapped_column(String(128))
+    quant_fast_model: Mapped[str | None] = mapped_column(String(128))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class UserResearchSetting(Owned, CloudBase):
+    __tablename__ = "user_research_settings"
+
+    fred_api_key_encrypted: Mapped[str] = mapped_column(Text, server_default="")
+    fred_api_key_mask: Mapped[str] = mapped_column(String(32), server_default="")
+    key_version: Mapped[int] = mapped_column(Integer, server_default="1")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

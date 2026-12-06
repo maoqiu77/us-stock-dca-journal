@@ -4,6 +4,7 @@ import json
 import time
 from typing import Any
 
+from app.core.database import use_cloud_db
 from app.modules.ai_settings import (
     OpenAICompatibleRequestError,
     call_openai_compatible_completion,
@@ -51,7 +52,7 @@ def execute_analysis_run(run_id: str) -> dict[str, Any]:
     simple_model = str(run.get("simpleModel") or run.get("model") or "").strip()
     complex_model = str(run.get("complexModel") or run.get("model") or "").strip()
     api_key = str(settings.get("apiKey") or "").strip()
-    if not (base_url and simple_model and complex_model and api_key):
+    if not use_cloud_db() and not (base_url and simple_model and complex_model and api_key):
         return update_analysis_run(
             run_id,
             status="interrupted",
@@ -267,8 +268,17 @@ def call_structured_ai(
     *, role: str, context: dict[str, Any], base_url: str, model: str, api_key: str,
     provider: str = "custom", protocol: str = "auto",
 ) -> dict[str, Any]:
+    complete = call_openai_compatible_completion
+    if use_cloud_db():
+        from app.modules.cloud_byok.runtime import call_scenario_llm
+
+        scenario = 'quant' if role in COMPLEX_ROLES else 'quant_fast'
+
+        def complete(**kwargs):
+            return call_scenario_llm(scenario, messages=kwargs['messages'], response_format='json',
+                                     max_tokens=QUANT_AI_MAX_OUTPUT_TOKENS)
     messages = _stage_messages(role, context)
-    completion = call_openai_compatible_completion(
+    completion = complete(
         provider=provider,
         protocol=protocol,
         base_url=base_url,
@@ -283,7 +293,7 @@ def call_structured_ai(
         _validate_stage_output(role, parsed)
         return parsed
     except (json.JSONDecodeError, ValueError) as first_error:
-        repaired = call_openai_compatible_completion(
+        repaired = complete(
             provider=provider,
             protocol=protocol,
             base_url=base_url,

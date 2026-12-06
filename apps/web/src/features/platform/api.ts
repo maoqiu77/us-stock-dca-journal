@@ -458,3 +458,43 @@ export function importUserData(payload: UserDataImport) {
     body: JSON.stringify(payload),
   });
 }
+
+export type CloudApiFormat = "openai_compatible" | "anthropic" | "gemini";
+export type CloudAiCapabilities = { vision: boolean; json_mode: boolean; reasoning: boolean };
+export type CloudAiProviderConfig = {
+  display_name: string;
+  preset_vendor: string;
+  api_format: CloudApiFormat;
+  base_url: string;
+  default_model: string;
+  available_models: string[];
+  capabilities: CloudAiCapabilities;
+  max_concurrency: number;
+  is_active: boolean;
+};
+export type CloudAiProvider = CloudAiProviderConfig & { id: string; api_key_mask: string };
+export type CloudAiPreset = Omit<CloudAiProviderConfig, "max_concurrency" | "is_active"> & { key_url: string };
+export type CloudAiProviderInput = Partial<CloudAiProviderConfig> & { api_key?: string; provider_id?: string };
+export type CloudAiSlot = "chat" | "vision" | "quant" | "quant_fast";
+export type CloudAiRouting = Record<`${CloudAiSlot}_provider_id` | `${CloudAiSlot}_model`, string | null>;
+
+const CLOUD_PROVIDERS_PATH = "/api/ai-providers";
+
+export const fetchCloudAiProviders = () => requestJson<{ items: CloudAiProvider[]; presets: CloudAiPreset[] }>(CLOUD_PROVIDERS_PATH);
+export const createCloudAiProvider = (payload: CloudAiProviderInput) => requestJson<CloudAiProvider>(CLOUD_PROVIDERS_PATH, {
+  method: "POST", body: JSON.stringify(payload),
+});
+export const updateCloudAiProvider = (id: string, payload: CloudAiProviderInput) => requestJson<CloudAiProvider>(
+  `${CLOUD_PROVIDERS_PATH}/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(payload) },
+);
+export async function deleteCloudAiProvider(id: string) {
+  const response = await authorizedFetch(`${API_BASE_URL}${CLOUD_PROVIDERS_PATH}/${encodeURIComponent(id)}`, { method: "DELETE" });
+  if (!response.ok) throw new ApiError(response.status, "删除渠道失败，请刷新后重试。");
+}
+export const testCloudAiProvider = (payload: CloudAiProviderInput) => requestJson<{
+  ok: boolean; latency_ms: number; message: string;
+}>(`${CLOUD_PROVIDERS_PATH}/test`, { method: "POST", body: JSON.stringify(payload) });
+export const fetchCloudAiRouting = () => requestJson<CloudAiRouting>("/api/ai-routing");
+export const saveCloudAiRouting = (payload: CloudAiRouting) => requestJson<CloudAiRouting>("/api/ai-routing", {
+  method: "PUT", body: JSON.stringify(payload),
+});
