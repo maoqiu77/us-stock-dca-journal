@@ -49,3 +49,24 @@ compose_test exec -T worker arq --check app.worker.WorkerSettings
 ```
 
 在 `http://127.0.0.1:18080` 验证登录页、安装清单、`/api/health`、`/api/meta`；匿名访问 `/api/trading-state` 应返回 401。用合成任务验证 ARQ 消费和取消状态持久化，不需要外部 LLM。验收完成后执行 `compose_test down -v --remove-orphans`，移除临时配置；这一清理命令**只用于上述临时项目**。
+
+## 每日数据库备份（GCS）
+
+在 GCE 安装 Google Cloud CLI，使用绑定到虚拟机的服务账号；在目标**私有** GCS 桶授予该账号 `Storage Object Creator`（`roles/storage.objectCreator`），不需要分发服务账号密钥。建议在桶上开启统一桶级访问、阻止公开访问，并设置 30 天生命周期规则。另为负责恢复的人员授予读取权限；上传账号不需要读取或删除备份。
+
+用生产 Compose 的同一操作账号先手动试跑（下列桶名与路径须替换）：
+
+```sh
+GCS_BACKUP_URI=gs://your-private-bucket/daily /opt/stocklab/deploy/backup_db.sh
+```
+
+脚本默认在仓库根目录读取 Compose 配置和 `.env.cloud`，可通过 `PROJECT_DIR`、`COMPOSE_FILE`、`ENV_FILE` 覆盖。数据库名和用户名默认读取示例中的同名配置，也可设置 `POSTGRES_DB`、`POSTGRES_USER`；如果部署使用自定义 Compose 项目名，请同时设置相同的 `COMPOSE_PROJECT_NAME`。每次备份生成独立对象，不覆盖既有备份；先校验压缩文件，随后上传并删除临时副本。备份含私有业务数据；应用的加密主密钥必须单独安全保管。
+
+手动试跑成功并由有读取权限的人员确认对象后，用同一操作账号执行 `crontab -e`（按系统时区每天 03:00）：
+
+```cron
+PATH=/usr/local/bin:/usr/bin:/bin
+0 3 * * * GCS_BACKUP_URI=gs://your-private-bucket/daily /opt/stocklab/deploy/backup_db.sh
+```
+
+确保 cron 的 `PATH` 能找到 `docker` 和 `gcloud`，并配置失败告警。上线前，使用有读取权限的身份下载备份到受控目录，先用 `gzip -t` 校验，再恢复到**隔离的空数据库**并核对 Alembic 版本与合成记录；不要把演练恢复指向生产库。
