@@ -72,6 +72,7 @@ const initialTradeDraft: TradeDraft = {
 
 export function DataManagementView() {
   const { state, observeTicker, addTrade, updateTrade, removeTrade } = useTradingData();
+  const formRef = React.useRef<HTMLDivElement>(null);
   const [tradeDraft, setTradeDraft] = React.useState(initialTradeDraft);
   const [entryAction, setEntryAction] = React.useState<EntryAction>("买入");
   const [assetType, setAssetType] = React.useState<AssetType>("STOCK");
@@ -129,10 +130,24 @@ export function DataManagementView() {
     resetDraft();
   };
 
+  function editTrade(trade: TradeRecord, scroll = false) {
+    setTradeDraft({ ...trade, shares: formatTradeNumberInput(trade.shares, 6), unitPrice: formatTradeNumberInput(trade.unitPrice), amount: formatTradeNumberInput(trade.amount) });
+    setEntryAction(trade.action);
+    setAssetType(state.positions.find((position) => position.ticker === trade.ticker)?.assetType ?? "STOCK");
+    setRecentTradeFields([]);
+    setEditingTradeId(trade.id);
+    if (scroll) formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function deleteTrade(trade: TradeRecord) {
+    removeTrade(trade.id);
+    if (editingTradeId === trade.id) resetDraft();
+  }
+
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <PositionScreenshotImport />
-      <Card>
+      <Card ref={formRef}>
         <CardHeader className="border-b">
           <CardTitle className="flex items-center gap-2">
             <PlusIcon />
@@ -209,7 +224,7 @@ export function DataManagementView() {
                   }}
                   variant="outline"
                   size="sm"
-                  className="w-fit"
+                  className="w-full flex-wrap sm:w-fit"
                 >
                   <ToggleGroupItem
                     value="买入"
@@ -298,6 +313,7 @@ export function DataManagementView() {
                 </Button>
               ) : null}
               <Button
+                className="min-h-11 sm:min-h-8"
                 onClick={saveEntry}
                 disabled={
                   !tradeDraft.ticker.trim() ||
@@ -330,7 +346,29 @@ export function DataManagementView() {
           </CardTitle>
           <CardDescription>所有持仓数量与成本均由这里的买卖记录计算</CardDescription>
         </CardHeader>
-        <CardContent className="overflow-x-auto">
+        <CardContent className="min-w-0">
+          <ul aria-label="交易流水卡片" className="grid gap-3 md:hidden">
+            {tradesNewestFirst.map((trade) => (
+              <li key={trade.id} className="grid min-w-0 gap-3 rounded-lg border bg-card p-3 text-sm">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="grid min-w-0 justify-items-start gap-1">
+                    <strong className="break-all">{trade.ticker}</strong>
+                    <Badge variant={trade.action === "买入" ? "buy" : "sell"}>{trade.action}</Badge>
+                    <time className="text-xs text-muted-foreground">{trade.date}</time>
+                  </div>
+                  <strong className="min-w-0 break-all text-right text-base tabular-nums">{formatMoney(trade.amount)}</strong>
+                </div>
+                <p className="text-muted-foreground">股数 {formatShares(trade.shares)} · 单支成本 {formatMoney(trade.unitPrice)}</p>
+                {trade.note && <p className="break-words text-muted-foreground">备注：{trade.note}</p>}
+                <div className="flex flex-wrap justify-end gap-2">
+                  <Button variant="outline" className="min-h-11" onClick={() => editTrade(trade, true)}><PencilIcon />编辑</Button>
+                  <Button variant="ghost" className="min-h-11" onClick={() => deleteTrade(trade)}><Trash2Icon />删除</Button>
+                </div>
+              </li>
+            ))}
+            {!tradesNewestFirst.length && <li className="p-3 text-center text-sm text-muted-foreground">暂无交易流水。</li>}
+          </ul>
+          <div className="hidden overflow-x-auto md:block">
           <Table className="min-w-[780px]">
             <TableHeader>
               <TableRow>
@@ -371,25 +409,7 @@ export function DataManagementView() {
                       <Button
                         variant="outline"
                         size="icon-sm"
-                        onClick={() => {
-                          setTradeDraft({
-                            date: trade.date,
-                            ticker: trade.ticker,
-                            action: trade.action,
-                            shares: formatTradeNumberInput(trade.shares, 6),
-                            unitPrice: formatTradeNumberInput(trade.unitPrice),
-                            amount: formatTradeNumberInput(trade.amount),
-                            note: trade.note,
-                          });
-                          setEntryAction(trade.action);
-                          setAssetType(
-                            state.positions.find(
-                              (position) => position.ticker === trade.ticker
-                            )?.assetType ?? "STOCK"
-                          );
-                          setRecentTradeFields([]);
-                          setEditingTradeId(trade.id);
-                        }}
+                        onClick={() => editTrade(trade)}
                       >
                         <PencilIcon />
                         <span className="sr-only">编辑流水</span>
@@ -397,12 +417,7 @@ export function DataManagementView() {
                       <Button
                         variant="ghost"
                         size="icon-sm"
-                        onClick={() => {
-                          removeTrade(trade.id);
-                          if (editingTradeId === trade.id) {
-                            resetDraft();
-                          }
-                        }}
+                        onClick={() => deleteTrade(trade)}
                       >
                         <Trash2Icon />
                         <span className="sr-only">删除流水</span>
@@ -420,6 +435,7 @@ export function DataManagementView() {
               ) : null}
             </TableBody>
           </Table>
+          </div>
         </CardContent>
       </Card>
     </div>

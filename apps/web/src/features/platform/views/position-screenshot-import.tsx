@@ -47,6 +47,7 @@ import {
 } from "@/features/platform/api";
 import { normalizeTicker, todayIsoDate, previewLegacyMigration } from "@/features/platform/trading-data";
 import { useTradingData } from "@/features/platform/trading-data-context";
+import { IS_CLOUD_MODE } from "@/lib/app-mode";
 import type { Checkpoint } from "@/features/platform/checkpoints";
 
 type EditablePosition = RecognizedPosition & { id: string };
@@ -183,6 +184,7 @@ function PersistentHorizontalScrollbar({
 
 export function PositionScreenshotImport() {
   const inputRef = React.useRef<HTMLInputElement>(null);
+  const [pendingFiles, setPendingFiles] = React.useState<File[]>([]);
   const [open, setOpen] = React.useState(false);
   const [previewItems, setPreviewItems] = React.useState<PreviewItem[]>([]);
   const [rows, setRows] = React.useState<EditablePosition[]>([]);
@@ -288,7 +290,8 @@ export function PositionScreenshotImport() {
     setRows([]);
     setTradeRows([]);
     setPreviewItems(files.map((file) => ({ name: file.name, url: URL.createObjectURL(file) })));
-    recognition.mutate(files);
+    recognition.reset();
+    setPendingFiles(files);
   }
 
   function updateRow(id: string, patch: Partial<EditablePosition>) {
@@ -313,7 +316,7 @@ export function PositionScreenshotImport() {
             ref={inputRef}
             className="sr-only"
             type="file"
-            accept="image/png,image/jpeg,image/webp"
+            accept="image/*"
             multiple
             onChange={(event) => {
               handleFiles(Array.from(event.currentTarget.files ?? []));
@@ -322,7 +325,7 @@ export function PositionScreenshotImport() {
           />
           <Button
             variant="outline"
-            className="w-full"
+            className="min-h-11 w-full"
             onClick={() => inputRef.current?.click()}
             disabled={recognition.isPending}
           >
@@ -342,7 +345,7 @@ export function PositionScreenshotImport() {
           <Alert><AlertTriangleIcon /><AlertTitle>持仓截图写入校准检查点</AlertTitle><AlertDescription>截图只建立带来源、观察时间和账本版本的持仓检查点，不会生成买入/卖出流水或已实现盈亏。识别到的遗漏不会自动卖出。</AlertDescription></Alert>
           <details>
             <summary>旧记录迁移预览（只读）：{migrationPreview.pending.length} 条待核验，自动转换 0 条</summary>
-            <p className="py-2 text-sm text-muted-foreground">{migrationPreview.warning} 迁移前请先下载完整备份。本次不删除或重算历史。</p>
+            <p className="py-2 text-sm text-muted-foreground">{migrationPreview.warning} {IS_CLOUD_MODE ? "迁移前请先导出个人数据备份。" : "迁移前请先下载完整备份。"}本次不删除或重算历史。</p>
             <Button size="sm" variant="outline" onClick={() => {
               const url = URL.createObjectURL(new Blob([JSON.stringify(migrationPreview, null, 2)], { type: "application/json" }));
               const link = document.createElement("a"); link.href = url; link.download = "旧账本迁移预览-只读.json"; link.click();
@@ -350,9 +353,23 @@ export function PositionScreenshotImport() {
             }}>导出只读迁移预览</Button>
           </details>
           <p className="text-xs text-muted-foreground">
-            PNG、JPEG 或 WebP。可按住 Mac 的 Command 或 Windows 的 Ctrl 多选；图片会逐张发送到已配置的 AI 接口识别，不在本地保存。
+            可从相册选择多张截图。支持浏览器可解码的图片，单张不超过 15 MB。
           </p>
-          {previewItems.length ? (
+          {pendingFiles.length > 0 && <div className="grid min-w-0 gap-3">
+            <ScreenshotPreview items={previewItems} />
+            <Alert>
+              <AlertTitle>发送前确认</AlertTitle>
+              <AlertDescription>
+                即将压缩并发送 {pendingFiles.length} 张截图{IS_CLOUD_MODE ? "，经平台转发给你在「AI 模型配置」选定的视觉 AI 提供商（BYOK）。平台处理完不保存原图；提供商如何处理图片以其隐私政策为准。" : "至你配置的 AI 接口识别，平台不在本地磁盘保存原图。"}
+                请先遮盖账号、姓名、密码等敏感内容。
+              </AlertDescription>
+            </Alert>
+            <div className="flex flex-wrap gap-2">
+              <Button className="min-h-11" onClick={() => { recognition.mutate(pendingFiles); setPendingFiles([]); }}>确认发送给 AI 识别</Button>
+              <Button variant="outline" className="min-h-11" onClick={() => { setPendingFiles([]); setPreviewItems([]); }}>清空已选</Button>
+            </div>
+          </div>}
+          {!pendingFiles.length && previewItems.length ? (
             <p className="truncate text-sm text-muted-foreground">
               已选择 {previewItems.length} 张截图：{previewItems.map((item) => item.name).join("、")}
             </p>
@@ -373,7 +390,7 @@ export function PositionScreenshotImport() {
       </Card>
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-6xl">
+        <DialogContent className="max-h-[90dvh] min-w-0 overflow-y-auto sm:max-w-6xl max-sm:top-auto max-sm:bottom-0 max-sm:max-h-[92dvh] max-sm:max-w-full max-sm:translate-y-0 max-sm:rounded-b-none max-sm:pb-[calc(1rem+env(safe-area-inset-bottom))]">
           <DialogHeader>
             <DialogTitle>{detectedMode === "trades" ? "确认识别到的交易记录" : "持仓截图核对（未写入）"}</DialogTitle>
             <DialogDescription>
@@ -390,7 +407,43 @@ export function PositionScreenshotImport() {
               <AlertDescription>{warnings.join("；")}</AlertDescription>
             </Alert>
           ) : null}
-          {detectedMode === "trades" ? <div className="overflow-hidden rounded-md border"><Table containerRef={tableViewportRef} containerClassName="[scrollbar-width:none] [&::-webkit-scrollbar]:hidden" containerId="screenshot-import-table" aria-label="识别到的交易记录"><TableHeader><TableRow><TableHead>日期</TableHead><TableHead>标的</TableHead><TableHead>动作</TableHead><TableHead>交易金额</TableHead><TableHead>单支成本</TableHead><TableHead>股数</TableHead><TableHead>备注 / 校验</TableHead><TableHead className="w-10"><span className="sr-only">操作</span></TableHead></TableRow></TableHeader><TableBody>{tradeRows.map((row) => <TableRow key={row.id} className={tradeConflicts.has(row.id) ? "bg-destructive/5" : undefined}>
+          <div className="grid min-w-0 gap-3 md:hidden">
+            {detectedMode === "trades" ? tradeRows.map((row, index) => (
+              <Card key={row.id} size="sm" className={tradeConflicts.has(row.id) ? "ring-destructive" : undefined}>
+                <CardHeader><CardTitle>交易 {index + 1}</CardTitle></CardHeader>
+                <CardContent className="grid gap-3">
+                  <label className="grid gap-1">日期<Input type="date" value={row.date} onChange={(event) => updateTradeRow(row.id, { date: event.target.value })} /></label>
+                  <label className="grid gap-1">标的<Input value={row.ticker} onChange={(event) => updateTradeRow(row.id, { ticker: event.target.value.toUpperCase() })} /></label>
+                  <Select value={row.action} onValueChange={(value) => { if (value === "买入" || value === "卖出") updateTradeRow(row.id, { action: value }); }}>
+                    <SelectTrigger aria-label="交易动作"><SelectValue /></SelectTrigger>
+                    <SelectContent><SelectItem value="买入">买入</SelectItem><SelectItem value="卖出">卖出</SelectItem></SelectContent>
+                  </Select>
+                  {([ ["amount", "交易金额"], ["unitPrice", "单支成本"], ["shares", "股数"] ] as const).map(([key, label]) => (
+                    <label key={key} className="grid gap-1">{label}<Input type="number" inputMode="decimal" min="0" step="any" value={row[key] || ""} onChange={(event) => updateTradeRow(row.id, { [key]: Number(event.target.value) })} /></label>
+                  ))}
+                  <label className="grid gap-1">备注<Input value={row.note} onChange={(event) => updateTradeRow(row.id, { note: event.target.value })} /></label>
+                  {row.sourceText && <p className="break-all text-xs text-muted-foreground">原文：{row.sourceText}</p>}
+                  {tradeConflicts.has(row.id) && <p className="text-xs text-destructive">{tradeConflicts.get(row.id)}</p>}
+                  <Button variant="ghost" className="min-h-11 justify-self-end" onClick={() => setTradeRows((current) => current.filter((item) => item.id !== row.id))}>移除此行</Button>
+                </CardContent>
+              </Card>
+            )) : rows.map((row, index) => (
+              <Card key={row.id} size="sm">
+                <CardHeader><CardTitle>持仓 {index + 1}</CardTitle><CardDescription>置信度 {Math.round(row.confidence * 100)}% · {heldTickers.has(normalizeTicker(row.ticker)) ? "已有持仓，仅核对" : "仅预览，未写入"}</CardDescription></CardHeader>
+                <CardContent className="grid gap-3">
+                  <label className="grid gap-1">证券代码<Input value={row.ticker} onChange={(event) => updateRow(row.id, { ticker: event.target.value.toUpperCase() })} /></label>
+                  <Select value={row.assetType} onValueChange={(value) => { if (value === "ETF" || value === "STOCK") updateRow(row.id, { assetType: value }); }}>
+                    <SelectTrigger aria-label="资产类型"><SelectValue /></SelectTrigger>
+                    <SelectContent><SelectItem value="STOCK">股票</SelectItem><SelectItem value="ETF">ETF</SelectItem></SelectContent>
+                  </Select>
+                  <label className="grid gap-1">持有数量<Input type="number" inputMode="decimal" min="0" step="any" value={row.shares || ""} onChange={(event) => updateRow(row.id, { shares: Number(event.target.value) })} /></label>
+                  <label className="grid gap-1">平均成本<Input type="number" inputMode="decimal" min="0" step="any" value={row.averageCost ?? ""} onChange={(event) => updateRow(row.id, { averageCost: Number(event.target.value) || null })} /></label>
+                  <Button variant="ghost" className="min-h-11 justify-self-end" onClick={() => setRows((current) => current.filter((item) => item.id !== row.id))}>移除此行</Button>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+          {detectedMode === "trades" ? <div className="hidden min-w-0 overflow-hidden rounded-md border md:block"><Table containerRef={tableViewportRef} containerClassName="[scrollbar-width:none] [&::-webkit-scrollbar]:hidden" containerId="screenshot-import-table" aria-label="识别到的交易记录"><TableHeader><TableRow><TableHead>日期</TableHead><TableHead>标的</TableHead><TableHead>动作</TableHead><TableHead>交易金额</TableHead><TableHead>单支成本</TableHead><TableHead>股数</TableHead><TableHead>备注 / 校验</TableHead><TableHead className="w-10"><span className="sr-only">操作</span></TableHead></TableRow></TableHeader><TableBody>{tradeRows.map((row) => <TableRow key={row.id} className={tradeConflicts.has(row.id) ? "bg-destructive/5" : undefined}>
             <TableCell className="min-w-36"><Input aria-label="交易日期" type="date" value={row.date} onChange={(event) => updateTradeRow(row.id, { date: event.target.value })} /></TableCell>
             <TableCell className="min-w-28"><Input aria-label="交易标的" value={row.ticker} onChange={(event) => updateTradeRow(row.id, { ticker: event.target.value.toUpperCase() })} /></TableCell>
             <TableCell className="min-w-24"><Select value={row.action} onValueChange={(value) => updateTradeRow(row.id, { action: value as "买入" | "卖出" })}><SelectTrigger aria-label="交易动作" className={row.action === "买入" ? "border-trade-buy/30 bg-trade-buy/10 text-trade-buy" : "border-trade-sell/30 bg-trade-sell/10 text-trade-sell"}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="买入">买入</SelectItem><SelectItem value="卖出">卖出</SelectItem></SelectContent></Select></TableCell>
@@ -399,7 +452,7 @@ export function PositionScreenshotImport() {
             <TableCell className="min-w-32"><Input aria-label="股数" type="number" min="0" step="any" value={row.shares || ""} onChange={(event) => updateTradeRow(row.id, { shares: Number(event.target.value) })} /></TableCell>
             <TableCell className="min-w-56"><Input aria-label="备注" value={row.note} onChange={(event) => updateTradeRow(row.id, { note: event.target.value })} />{row.sourceText ? <p className="mt-1 text-xs text-muted-foreground">原文：{row.sourceText}</p> : null}{tradeConflicts.get(row.id) ? <p className="mt-1 text-xs text-destructive">{tradeConflicts.get(row.id)}</p> : <p className="mt-1 text-xs text-muted-foreground">与当前流水一致</p>}</TableCell>
             <TableCell><Button variant="ghost" size="icon-sm" onClick={() => setTradeRows((current) => current.filter((item) => item.id !== row.id))}><Trash2Icon /><span className="sr-only">删除 {row.ticker}</span></Button></TableCell>
-          </TableRow>)}</TableBody></Table><PersistentHorizontalScrollbar viewportRef={tableViewportRef} label="交易记录横向滚动条" /></div> : <div className="overflow-hidden rounded-md border">
+          </TableRow>)}</TableBody></Table><PersistentHorizontalScrollbar viewportRef={tableViewportRef} label="交易记录横向滚动条" /></div> : <div className="hidden min-w-0 overflow-hidden rounded-md border md:block">
             <Table containerRef={tableViewportRef} containerClassName="[scrollbar-width:none] [&::-webkit-scrollbar]:hidden" containerId="screenshot-import-table" aria-label="识别到的持仓">
               <TableHeader>
                 <TableRow>
@@ -515,18 +568,34 @@ export function PositionScreenshotImport() {
 }
 
 async function resizeImage(file: File): Promise<string> {
-  if (!file.type.match(/^image\/(png|jpeg|webp)$/)) {
-    throw new Error("仅支持 PNG、JPEG 或 WebP 图片。");
+  if (file.type && !file.type.startsWith("image/")) throw new Error("请选择图片文件。");
+  if (file.size > 15 * 1024 * 1024) throw new Error("原图不能超过 15 MB。");
+
+  function toJpeg(image: CanvasImageSource, width: number, height: number) {
+    const scale = Math.min(1, 1800 / Math.max(width, height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("浏览器无法压缩图片。");
+    context.fillStyle = "white";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.88);
   }
-  if (file.size > 15 * 1024 * 1024) {
-    throw new Error("原图不能超过 15 MB。");
+
+  const bitmap = typeof createImageBitmap === "function" ? await createImageBitmap(file).catch(() => null) : null;
+  if (bitmap) {
+    try { return toJpeg(bitmap, bitmap.width, bitmap.height); }
+    finally { bitmap.close(); }
   }
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, 1800 / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-  canvas.getContext("2d")?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  return canvas.toDataURL("image/jpeg", 0.88);
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode().catch(() => { throw new Error("此浏览器无法读取该图片，请先转为 PNG 或 JPEG。"); });
+    return toJpeg(image, image.naturalWidth, image.naturalHeight);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }

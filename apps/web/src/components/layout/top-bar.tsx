@@ -32,19 +32,19 @@ export function TopBar({
   const viewMeta = getPlatformViewMeta(activeView);
 
   return (
-    <header className="flex h-14 shrink-0 items-center gap-3 border-b bg-background px-3 md:px-4">
-      <SidebarTrigger />
-      <Separator orientation="vertical" className="h-5" />
+    <header className="flex min-h-14 shrink-0 items-center gap-3 border-b bg-background px-3 pt-[env(safe-area-inset-top)] md:px-4">
+      <SidebarTrigger className="hidden md:inline-flex" />
+      <Separator orientation="vertical" className="hidden h-5 md:block" />
       <div className="flex min-w-0 flex-1 items-center gap-3">
         <div className="min-w-0">
           <div className="truncate text-sm font-medium">{viewMeta.title}</div>
-          <div className="truncate text-xs text-muted-foreground">
+          <div className="hidden truncate text-xs text-muted-foreground sm:block">
             {viewMeta.description}
           </div>
         </div>
       </div>
       {IS_CLOUD_MODE ? (
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="hidden min-w-0 items-center gap-2 sm:flex">
           <span className="hidden max-w-40 truncate text-xs text-muted-foreground md:inline">{user?.email ?? user?.displayName}</span>
           <Button size="sm" variant="outline" onClick={() => void signOut().catch(() => toast.error("退出失败，请重试。"))}>退出登录</Button>
         </div>

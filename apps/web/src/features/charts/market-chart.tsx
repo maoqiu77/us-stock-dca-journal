@@ -87,6 +87,7 @@ export function MarketChart({
       width: container.clientWidth,
       height: container.clientHeight,
       autoSize: false,
+      handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
       layout: {
         background: { type: ColorType.Solid, color: "transparent" },
         textColor,
@@ -237,9 +238,9 @@ export function MarketChart({
     <div className="flex min-h-0 flex-1 flex-col">
       <ChartReadout point={activePoint} palette={palette} />
       {chartPoints.length ? (
-        <div ref={containerRef} className="h-[520px] min-h-[360px] w-full" />
+        <div ref={containerRef} className="h-[300px] min-h-[280px] w-full touch-pan-y sm:h-[360px] md:h-[520px]" />
       ) : (
-        <div className="flex h-[520px] min-h-[360px] items-center justify-center px-4 text-sm text-muted-foreground">
+        <div className="flex h-[300px] min-h-[280px] items-center sm:h-[360px] md:h-[520px] justify-center px-4 text-sm text-muted-foreground">
           {data.message ?? "暂无行情数据"}
         </div>
       )}
@@ -287,7 +288,7 @@ function ChartReadout({
   const change = point ? point.close - point.open : undefined;
   const changePercent = point?.open ? (change ?? 0) / point.open : undefined;
   return (
-    <div className="flex flex-wrap items-center gap-3 border-b px-3 py-2 text-xs">
+    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-b px-3 py-2 text-xs">
       <span className="font-medium">{point?.formattedTime ?? "--"}</span>
       <ReadoutItem label="开" value={formatPrice(point?.open)} />
       <ReadoutItem label="高" value={formatPrice(point?.high)} />

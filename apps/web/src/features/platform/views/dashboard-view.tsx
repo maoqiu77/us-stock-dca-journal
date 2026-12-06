@@ -132,6 +132,8 @@ export function DashboardView({
       comparePositionReturnsDescending(first.returnFromCost, second.returnFromCost)
     );
 
+  const emptyMessage = positionFilter === "all" ? "暂无跟踪标的，请到交易记录录入交易或选择仅观察。" : positionFilter === "held" ? "暂无持仓，可到交易记录录入交易。" : "暂无仅观察标的。";
+
   return (
     <div className="flex min-w-0 flex-col gap-5">
       <div>
@@ -170,7 +172,35 @@ export function DashboardView({
             </Tabs>
           </CardAction>
         </CardHeader>
-        <CardContent className="overflow-x-auto px-0">
+        <CardContent className="min-w-0 px-0">
+          <ul aria-label="标的卡片" className="grid gap-3 p-3 md:hidden">
+            {statusRows.map(({ position, realSignal, price, pnl, returnFromCost, isHeld }) => (
+              <li key={position.ticker} className="grid min-w-0 gap-3 rounded-lg border bg-card p-3">
+                <div className="flex min-w-0 items-start justify-between gap-2">
+                  <div className="grid min-w-0 gap-1">
+                    <strong className="break-all">{position.ticker}</strong>
+                    <span className="text-xs text-muted-foreground">{position.assetType === "ETF" ? "ETF" : "股票"} · {isHeld ? "持仓" : "观察"}</span>
+                    <Badge variant={signalVariant(realSignal?.status)}>{realSignal?.status ?? "等待真实行情"}</Badge>
+                  </div>
+                  <div className="grid min-w-0 justify-items-end gap-1 text-right">
+                    <span className="break-all font-semibold tabular-nums">{formatMoney(price)}</span>
+                    {isHeld && price === undefined && <span className="text-xs text-muted-foreground">无真实报价，未计入估值</span>}
+                    {!isHeld && <Button variant="ghost" size="icon-sm" className="size-11 text-muted-foreground hover:text-destructive" aria-label={`删除观察标的 ${position.ticker}`} onClick={() => removePosition(position.ticker)}><Trash2Icon /></Button>}
+                  </div>
+                </div>
+                {isHeld && <dl className="grid grid-cols-2 gap-2 border-t pt-3 text-sm">
+                  <div className="min-w-0"><dt className="text-xs text-muted-foreground">持仓成本</dt><dd className="break-all tabular-nums">{formatMoney(position.holdingCost)}</dd><dd className="text-xs text-muted-foreground">{formatShares(position.shares)} 股 × {formatMoney(position.costBasis)}</dd></div>
+                  <div className="min-w-0 text-right"><dt className="text-xs text-muted-foreground">市值</dt><dd className="break-all font-semibold tabular-nums">{formatMoney(price === undefined ? undefined : position.shares * price)}</dd><dt className="text-xs text-muted-foreground">浮动盈亏</dt><dd className={`${signedCellClass(pnl)} break-all font-semibold`}>{formatMoney(pnl)} · {formatRatio(returnFromCost)}</dd></div>
+                </dl>}
+                <div className="grid gap-1 border-t pt-2 text-xs text-muted-foreground">
+                  <span>MA {maLine(realSignal)}</span><span>RSI {numberLabel(realSignal?.rsi, 1)} / 52 周回撤 {formatRatio(realSignal?.drawdown252 ?? realSignal?.drawdown)}</span>
+                  {realSignal?.action && <span>{realSignal.action}</span>}
+                </div>
+              </li>
+            ))}
+            {!statusRows.length && <li className="p-3 text-center text-sm text-muted-foreground">{emptyMessage}</li>}
+          </ul>
+          <div className="hidden overflow-x-auto md:block">
           <p className="px-4 py-2 text-xs text-muted-foreground lg:hidden">左右滑动查看完整持仓与技术指标</p>
           <Table className="min-w-[880px] [&_td]:px-4 [&_td]:py-3 [&_th]:px-4">
             <TableHeader className="bg-muted/60 [&_th]:text-[13px] [&_th]:text-muted-foreground">
@@ -243,12 +273,13 @@ export function DashboardView({
               {!statusRows.length ? (
                 <TableRow>
                   <TableCell colSpan={7} className="h-24 text-center text-muted-foreground">
-                    {positionFilter === "all" ? "暂无跟踪标的，请到交易记录录入交易或选择仅观察。" : positionFilter === "held" ? "暂无持仓，可到交易记录录入交易。" : "暂无仅观察标的。"}
+                    {emptyMessage}
                   </TableCell>
                 </TableRow>
               ) : null}
             </TableBody>
           </Table>
+          </div>
         </CardContent>
       </Card>
     </div>

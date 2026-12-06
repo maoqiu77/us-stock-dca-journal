@@ -180,7 +180,7 @@ function ChannelEditor({ channel, presets, close, saved }: {
   }
 
   return <Dialog open onOpenChange={(open) => { if (!open && !busy) close(); }}>
-    <DialogContent className="max-h-[90dvh] overflow-y-auto">
+    <DialogContent className="max-h-[90dvh] overflow-y-auto max-sm:top-auto max-sm:bottom-0 max-sm:translate-y-0 max-sm:max-w-full max-sm:rounded-b-none max-sm:max-h-[92dvh] max-sm:pb-[calc(1rem+env(safe-area-inset-bottom))]">
       <DialogHeader><DialogTitle>{channel ? "编辑渠道" : "新增渠道"}</DialogTitle><DialogDescription>更改地址或协议时，请重新填写密钥。</DialogDescription></DialogHeader>
       <fieldset disabled={busy} className="grid min-w-0 gap-3">
         <Field><FieldLabel htmlFor="channel-preset">服务商预设</FieldLabel>

@@ -3,6 +3,7 @@
 import * as React from "react";
 
 import { AppSidebar } from "@/components/layout/app-sidebar";
+import { MobileBottomNav } from "@/components/layout/mobile-bottom-nav";
 import { TopBar } from "@/components/layout/top-bar";
 import {
   SidebarInset,
@@ -25,12 +26,13 @@ export function AppShell({
   return (
     <SidebarProvider defaultOpen>
       <AppSidebar activeView={activeView} onViewChange={onViewChange} />
-      <SidebarInset>
+      <SidebarInset className="min-w-0 overflow-x-clip">
         <TopBar activeView={activeView} onMarketRefresh={onMarketRefresh} />
-        <main className={isMarketView ? "min-h-[calc(100svh-3.5rem)] bg-background p-4 md:p-5 xl:p-6" : "min-h-[calc(100svh-3.5rem)] bg-background p-3 md:p-4"}>
+        <main className={isMarketView ? "min-h-[calc(100svh-3.5rem)] min-w-0 bg-background px-3 pt-3 pb-[calc(5.25rem+env(safe-area-inset-bottom))] sm:px-4 sm:pt-4 md:p-5 xl:p-6" : "min-h-[calc(100svh-3.5rem)] min-w-0 bg-background p-3 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:p-4"}>
           {children}
         </main>
       </SidebarInset>
+      <MobileBottomNav activeView={activeView} onViewChange={onViewChange} onMarketRefresh={onMarketRefresh} />
     </SidebarProvider>
   );
 }

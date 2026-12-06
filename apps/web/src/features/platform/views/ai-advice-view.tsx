@@ -109,7 +109,7 @@ export function AiAdviceView() {
     <Card className="min-w-0">
       <CardHeader className="border-b">
         <CardTitle className="flex items-center gap-2"><BotIcon className="size-5" />AI 投资助手 <Badge variant="secondary">{ready ? "已连接" : "待配置模型"}</Badge></CardTitle>
-        <CardDescription>聊一只股票、检查持仓，或了解新闻对交易的影响。每次分析自动保存在右侧日历。</CardDescription>
+        <CardDescription>聊一只股票、检查持仓，或了解新闻对交易的影响。每次分析自动保存在分析日历。</CardDescription>
       </CardHeader>
       <CardContent className="grid min-w-0 gap-4">
         <div className="flex max-h-[60vh] min-h-60 flex-col gap-4 overflow-y-auto rounded-lg bg-muted/20 p-3" aria-label="投资助手对话" aria-live="polite">
@@ -167,7 +167,7 @@ export function AiAdviceView() {
         </div></details> : null}
       </CardContent>
     </Card>
-    <Dialog open={Boolean(note)} onOpenChange={(open) => { if (!open) setNote(null); }}><DialogContent className="max-h-[85vh] overflow-y-auto"><DialogHeader><DialogTitle>投资手记</DialogTitle></DialogHeader><p className="whitespace-pre-wrap break-words text-sm leading-7">{note?.body}</p><details><summary className="cursor-pointer text-sm">手记历史版本</summary>{noteVersions.isError ? <p role="alert">历史版本暂时无法读取。</p> : null}{noteVersions.data?.versions.map(version => <div key={version.version} className="my-2 rounded border p-2 text-sm"><p>v{version.version} · {version.recorded_at} · 归档 {version.journal_date ?? "创建日期"}</p><p className="whitespace-pre-wrap break-words">{version.body}</p></div>)}</details></DialogContent></Dialog>
+    <Dialog open={Boolean(note)} onOpenChange={(open) => { if (!open) setNote(null); }}><DialogContent className="max-h-[85dvh] overflow-y-auto max-sm:top-auto max-sm:bottom-0 max-sm:translate-y-0 max-sm:max-w-full max-sm:rounded-b-none max-sm:max-h-[92dvh] max-sm:pb-[calc(1rem+env(safe-area-inset-bottom))]"><DialogHeader><DialogTitle>投资手记</DialogTitle></DialogHeader><p className="whitespace-pre-wrap break-words text-sm leading-7">{note?.body}</p><details><summary className="cursor-pointer text-sm">手记历史版本</summary>{noteVersions.isError ? <p role="alert">历史版本暂时无法读取。</p> : null}{noteVersions.data?.versions.map(version => <div key={version.version} className="my-2 rounded border p-2 text-sm"><p>v{version.version} · {version.recorded_at} · 归档 {version.journal_date ?? "创建日期"}</p><p className="whitespace-pre-wrap break-words">{version.body}</p></div>)}</details></DialogContent></Dialog>
   </div>;
 }
 

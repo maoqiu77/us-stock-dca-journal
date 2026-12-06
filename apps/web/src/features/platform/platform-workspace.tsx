@@ -4,6 +4,7 @@ import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import dynamic from "next/dynamic";
 
+import { IS_CLOUD_MODE } from "@/lib/app-mode";
 import { AppShell } from "@/components/layout/app-shell";
 import { Button } from "@/components/ui/button";
 import {
@@ -189,15 +190,20 @@ function FirstRunOnboarding({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-xl">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>首次使用</DialogTitle>
           <DialogDescription>
+            {IS_CLOUD_MODE ? "交易和持仓按账号隔离；你可以手动录入交易，也可以选择截图并在发送前核对。" : <>
             这个工具默认把运行数据保存在本机 storage/local。你可以先用示例数据熟悉界面，
             再通过交易流水或券商截图维护自己的持仓。
+            </>}
           </DialogDescription>
         </DialogHeader>
-        <div className="grid gap-3 text-sm">
+        {IS_CLOUD_MODE ? <div className="grid gap-2 rounded-lg bg-muted/50 p-3 text-sm">
+          <div className="font-medium">AI 可选</div>
+          <p className="text-muted-foreground">需要时可绑定自己的 AI 渠道。密钥加密保存，截图识别需要支持图片的模型。</p>
+        </div> : <div className="grid gap-3 text-sm">
           <div className="rounded-lg bg-muted/50 p-3">
             <div className="font-medium">本地数据</div>
             <div className="mt-1 text-muted-foreground">
@@ -216,7 +222,7 @@ function FirstRunOnboarding({
               选择 AI 服务商并填入密钥后，即可使用 AI 日历；截图识别需选择支持图片的模型。
             </div>
           </div>
-        </div>
+        </div>}
         <DialogFooter>
           <Button variant="outline" onClick={onOpenAiSettings}>
             配置 AI
@@ -224,7 +230,7 @@ function FirstRunOnboarding({
           <Button variant="outline" onClick={onOpenData}>
             录入交易
           </Button>
-          <Button onClick={onDismiss}>先用示例数据</Button>
+          <Button onClick={onDismiss}>{IS_CLOUD_MODE ? "进入总览" : "先用示例数据"}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

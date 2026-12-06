@@ -4,6 +4,10 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { BotIcon, ChevronDownIcon, KeyRoundIcon, SaveIcon } from "lucide-react";
 import * as React from "react";
 
+import { toast } from "sonner";
+import { ComplianceNotice } from "@/components/compliance-notice";
+import { useAuth } from "@/features/auth/auth-context";
+import { useTradingData } from "@/features/platform/trading-data-context";
 import { CloudAiProvidersView } from "./cloud-ai-providers-view";
 import { IS_CLOUD_MODE } from "@/lib/app-mode";
 import { Badge } from "@/components/ui/badge";
@@ -30,7 +34,13 @@ type Draft = Partial<AiSettingsInput>;
 
 export function AiModelSettingsView() {
   if (IS_CLOUD_MODE) {
-    return <div className="grid gap-3 xl:grid-cols-2 xl:items-start"><CloudAiProvidersView /><ResearchSettingsCard /></div>;
+    return (
+      <div className="grid min-w-0 gap-3 xl:grid-cols-2 xl:items-start">
+        <CloudAiProvidersView />
+        <div className="grid min-w-0 gap-3"><CloudAccountDataCard /><ResearchSettingsCard /></div>
+        <div className="xl:col-span-2"><ComplianceNotice /></div>
+      </div>
+    );
   }
   return (
     <div className="grid gap-3 xl:grid-cols-2 xl:items-start">
@@ -40,6 +50,33 @@ export function AiModelSettingsView() {
         <SoftwareUpdateCard />
       </div>
     </div>
+  );
+}
+
+function CloudAccountDataCard() {
+  const { user, signOut } = useAuth();
+  const { exportPersonalData, importPersonalDataFile, importBusy, storageStatus } = useTradingData();
+  const input = React.useRef<HTMLInputElement>(null);
+  return (
+    <Card>
+      <CardHeader className="border-b">
+        <CardTitle>账号与个人数据</CardTitle>
+        <CardDescription className="break-all">{user?.email ?? user?.displayName ?? "当前账号"}</CardDescription>
+        <Badge variant="secondary">账号数据严格隔离</Badge>
+      </CardHeader>
+      <CardContent className="grid gap-2">
+        <p className="text-sm text-muted-foreground">JSON 导入仅替换当前账号的账本；CSV 导入追加交易。导出不包含 API 密钥。</p>
+        <Button variant="outline" className="min-h-11" onClick={() => void exportPersonalData("json")}>导出个人数据（JSON）</Button>
+        <Button variant="outline" className="min-h-11" onClick={() => void exportPersonalData("csv")}>导出交易流水（CSV）</Button>
+        <Input type="file" hidden className="hidden" accept=".json,.csv" ref={input} onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = "";
+          void importPersonalDataFile(file);
+        }} />
+        <Button variant="outline" className="min-h-11" disabled={importBusy || storageStatus !== "api"} onClick={() => input.current?.click()}>导入账本（JSON / CSV）</Button>
+        <Button variant="outline" className="min-h-11" onClick={() => void signOut().catch(() => toast.error("退出失败，请重试。"))}>退出登录</Button>
+      </CardContent>
+    </Card>
   );
 }
 

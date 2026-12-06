@@ -54,6 +54,9 @@ type StorageStatus = SaveStatus;
 type TradingDataContextValue = {
   state: TradingDataState;
   isHydrated: boolean;
+  exportPersonalData: (format: "json" | "csv") => Promise<void>;
+  importPersonalDataFile: (file: File | undefined) => Promise<void>;
+  importBusy: boolean;
   storageStatus: StorageStatus;
   derivedPositions: ReturnType<typeof derivePositions>;
   holdingCost: number;
@@ -323,10 +326,55 @@ export function TradingDataProvider({
     [commitState]
   );
 
+  const exportPersonalData = React.useCallback(async (format: "json" | "csv") => {
+    if (!isCloud) return;
+    try {
+      const isCurrentSession = captureAuthSession();
+      const blob = await (format === "json" ? exportUserDataJson() : exportUserTradesCsv());
+      if (isCurrentSession()) downloadBlob(blob, `持仓手记-个人数据.${format}`);
+    } catch (error) {
+      setLocalWarning(String(error));
+    }
+  }, [isCloud]);
+
+  const importPersonalDataFile = React.useCallback(async (file: File | undefined) => {
+    if (!isCloud || !file || importing.current || writerRef.current?.snapshot.status !== "api") return;
+    const isCsv = file.name.toLowerCase().endsWith(".csv");
+    if (!isCsv && !window.confirm("导入 JSON 会替换当前账户的账本。建议先导出备份。确定继续？")) return;
+    const isCurrentSession = captureAuthSession();
+    importing.current = true;
+    setImportBusy(true);
+    setLocalWarning("");
+    try {
+      if (file.size > 5_000_000) throw new Error("文件超过 5 MB。");
+      const contents = await file.text();
+      if (!isCurrentSession()) return;
+      if (isCsv) {
+        await importUserData({ format: "trades-csv-v1", csvText: contents, mode: "append" });
+      } else {
+        const imported: unknown = JSON.parse(contents);
+        if (!imported || typeof imported !== "object" || !("format" in imported) ||
+            imported.format !== "us-stock-dca-user-export-v1" || !("tradingState" in imported)) {
+          throw new Error("请选择从本应用导出的个人数据 JSON。");
+        }
+        await importUserData({ format: imported.format, tradingState: imported.tradingState });
+      }
+      if (isCurrentSession()) window.location.reload();
+    } catch (error) {
+      setLocalWarning(String(error));
+    } finally {
+      importing.current = false;
+      setImportBusy(false);
+    }
+  }, [isCloud]);
+
   const value = React.useMemo<TradingDataContextValue>(
     () => ({
       state,
       isHydrated,
+      exportPersonalData,
+      importPersonalDataFile,
+      importBusy,
       storageStatus,
       derivedPositions,
       holdingCost,
@@ -360,6 +408,9 @@ export function TradingDataProvider({
       importTrades,
       importPositions,
       isHydrated,
+      exportPersonalData,
+      importPersonalDataFile,
+      importBusy,
       observeTicker,
       removePosition,
       removeTrade,
@@ -377,46 +428,6 @@ export function TradingDataProvider({
       validationIssues,
     ]
   );
-
-  async function exportPersonalData(format: "json" | "csv") {
-    try {
-      const blob = await (format === "json" ? exportUserDataJson() : exportUserTradesCsv());
-      downloadBlob(blob, `持仓手记-个人数据.${format}`);
-    } catch (error) {
-      setLocalWarning(String(error));
-    }
-  }
-
-  async function importFile(file: File | undefined) {
-    if (!file || importing.current || writerRef.current?.snapshot.status !== "api") return;
-    const isCsv = file.name.toLowerCase().endsWith(".csv");
-    if (!isCsv && !window.confirm("导入 JSON 会替换当前账户的账本。建议先导出备份。确定继续？")) return;
-    const isCurrentSession = captureAuthSession();
-    importing.current = true;
-    setImportBusy(true);
-    setLocalWarning("");
-    try {
-      if (file.size > 5_000_000) throw new Error("文件超过 5 MB。");
-      const contents = await file.text();
-      if (!isCurrentSession()) return;
-      if (isCsv) {
-        await importUserData({ format: "trades-csv-v1", csvText: contents, mode: "append" });
-      } else {
-        const imported: unknown = JSON.parse(contents);
-        if (!imported || typeof imported !== "object" || !("format" in imported) ||
-            imported.format !== "us-stock-dca-user-export-v1" || !("tradingState" in imported)) {
-          throw new Error("请选择从本应用导出的个人数据 JSON。");
-        }
-        await importUserData({ format: imported.format, tradingState: imported.tradingState });
-      }
-      if (isCurrentSession()) window.location.reload();
-    } catch (error) {
-      setLocalWarning(String(error));
-    } finally {
-      importing.current = false;
-      setImportBusy(false);
-    }
-  }
 
   const saveStatusPanel = (
       <Alert className="rounded-none border-x-0" role="status">
@@ -444,7 +455,7 @@ export function TradingDataProvider({
               <Input type="file" hidden className="hidden" accept=".json,.csv" ref={uploadInput} onChange={(event) => {
                 const file = event.currentTarget.files?.[0];
                 event.currentTarget.value = "";
-                void importFile(file);
+                void importPersonalDataFile(file);
               }} />
               <Button size="sm" variant="outline" disabled={importBusy || storageStatus !== "api"} onClick={() => uploadInput.current?.click()}>导入账本（JSON / CSV）</Button>
             </> : (

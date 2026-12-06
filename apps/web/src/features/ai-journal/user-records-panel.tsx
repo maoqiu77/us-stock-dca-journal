@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { IS_CLOUD_MODE } from "@/lib/app-mode";
 import { beijingDay } from "./calendar";
 import { JournalRequestError } from "./api";
 import { actions, dueRecords, fetchRecordHistory, fetchUserRecords, pendingRecordKey, putUserRecord, recordDraft, recordKey, recordStatuses, recordTime, sourceHref, stances, type RecordDraft, type RecordWrite, type UserRecord } from "./user-records";
@@ -87,8 +88,8 @@ function RecordEditor({ item, source, policy, onClose }: Editor & { onClose: () 
     } finally { setBusy(false); }
   }
   const locked = busy || Boolean(pending);
-  return <Dialog open onOpenChange={value => { if (!value && !locked) onClose(); }}><DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
-    <DialogHeader><DialogTitle>{isPolicy ? "投资政策 · 自愿确认" : item ? "判断复盘" : "记下我的判断"}</DialogTitle><DialogDescription>{isPolicy ? "填写期限、现金需要、限制与目标；确认时生效并保留旧版。目前仅供本地回看，不自动作为 AI 个人规则。" : "用自己的话记录。继续观察、暂不行动或不同意见都可以；不会生成成交。"}</DialogDescription></DialogHeader>
+  return <Dialog open onOpenChange={value => { if (!value && !locked) onClose(); }}><DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl max-sm:top-auto max-sm:bottom-0 max-sm:translate-y-0 max-sm:max-w-full max-sm:rounded-b-none max-sm:max-h-[92dvh] max-sm:pb-[calc(1rem+env(safe-area-inset-bottom))]">
+    <DialogHeader><DialogTitle>{isPolicy ? "投资政策 · 自愿确认" : item ? "判断复盘" : "记下我的判断"}</DialogTitle><DialogDescription>{isPolicy ? `填写期限、现金需要、限制与目标；确认时生效并保留旧版。${IS_CLOUD_MODE ? "目前仅供当前账号回看" : "目前仅供本地回看"}，不自动作为 AI 个人规则。` : "用自己的话记录。继续观察、暂不行动或不同意见都可以；不会生成成交。"}</DialogDescription></DialogHeader>
     {item ? <div className="grid gap-2 rounded-lg bg-muted/40 p-3 text-sm"><p>当时依据（v{item.version}）：{item.reason}</p><SourceLink item={item} /><p className="text-xs text-muted-foreground">新增事实由你填写，尚未核验。未取得同口径的新快照时，无法自动比较市场变化。</p></div> : source ? <p className="text-xs text-muted-foreground">将关联当前回答和原冻结快照；下方理由由你填写，未确认不会保存。</p> : <p className="text-xs text-muted-foreground">手动记录：来源为空，不推测原回答。</p>}
     <fieldset disabled={locked} className="grid min-w-0 gap-3">
       {item && !isPolicy ? <div className="flex flex-wrap gap-2">{Object.entries(actions).map(([key, label]) => <Button key={key} type="button" size="sm" variant={draft.action === key ? "default" : "outline"} onClick={() => {
@@ -105,7 +106,7 @@ function RecordEditor({ item, source, policy, onClose }: Editor & { onClose: () 
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-primary" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />我确认以上内容代表我自己的判断{isPolicy ? "与政策" : ""}</label>
     </fieldset>
     {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
-    <div className="flex flex-wrap gap-2"><Button disabled={busy || conflict || (!pending && (!confirmed || !draft.scope.trim() || !draft.reason.trim()))} onClick={() => void save()}>{busy ? "保存中…" : pending ? "核验并重试同一操作" : "确认保存到本地数据库"}</Button><Button variant="outline" disabled={locked} onClick={onClose}>关闭</Button>
+    <div className="flex flex-wrap gap-2"><Button disabled={busy || conflict || (!pending && (!confirmed || !draft.scope.trim() || !draft.reason.trim()))} onClick={() => void save()}>{busy ? "保存中…" : pending ? "核验并重试同一操作" : IS_CLOUD_MODE ? "确认保存到云端账户" : "确认保存到本地数据库"}</Button><Button variant="outline" disabled={locked} onClick={onClose}>关闭</Button>
       {error ? <Button variant="outline" onClick={() => {
         const url = URL.createObjectURL(new Blob([JSON.stringify({ id, draft, pending }, null, 2)], { type: "application/json" }));
         const link = document.createElement("a"); link.href = url; link.download = "user-record-candidate.json"; link.click(); URL.revokeObjectURL(url);
@@ -160,5 +161,5 @@ function PendingRecordRecovery() {
 
 function SourceLink({ item }: { item: UserRecord }) {
   const href = sourceHref(item);
-  return href ? <a className="text-sm underline" href={href}>返回原回答与来源快照 · {recordTime(item.source!.observed_at)}</a> : <p className="text-xs text-muted-foreground">{item.source ? "原回答已删除或不可用；保留原关联，冻结快照随完整备份保存，不猜测缺失正文。" : "无原回答关联"}</p>;
+  return href ? <a className="text-sm underline" href={href}>返回原回答与来源快照 · {recordTime(item.source!.observed_at)}</a> : <p className="text-xs text-muted-foreground">{item.source ? `原回答已删除或不可用；保留原关联，${IS_CLOUD_MODE ? "冻结快照保留在当前账户记录中" : "冻结快照随完整备份保存"}，不猜测缺失正文。` : "无原回答关联"}</p>;
 }

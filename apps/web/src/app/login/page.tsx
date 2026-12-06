@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
+import { ComplianceNotice } from "@/components/compliance-notice";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -53,7 +54,7 @@ export default function LoginPage() {
 
   if (!IS_CLOUD_MODE || auth.user) return null;
   return (
-    <main className="grid min-h-svh place-items-center bg-muted/30 p-4">
+    <main className="grid min-h-svh place-items-center bg-muted/30 px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))]">
       <Card className="w-full max-w-md">
         <CardHeader>
           <CardTitle>登录持仓手记</CardTitle>
@@ -84,7 +85,7 @@ export default function LoginPage() {
             </Field>}
             <Button type="submit" disabled={!canSubmit}>{busy ? "处理中…" : mode === "signup" ? "创建账号" : isReset ? "发送重置邮件" : "登录"}</Button>
           </form>
-          <p className="text-xs text-muted-foreground">账户数据按用户隔离。持仓手记用于记录与研究，不提供券商交易服务或投资建议。</p>
+          <ComplianceNotice compact />
         </CardContent>
       </Card>
     </main>

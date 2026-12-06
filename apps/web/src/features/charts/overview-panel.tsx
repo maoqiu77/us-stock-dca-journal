@@ -36,7 +36,7 @@ export function OverviewPanel({
 
   return (
     <div className="flex flex-col gap-2">
-      <section aria-label="资产表现" className="grid grid-cols-2 gap-3">
+      <section aria-label="资产表现" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <OverviewMetric
           label="持仓浮动盈亏"
           value={formatMoney(holdingPnl)}

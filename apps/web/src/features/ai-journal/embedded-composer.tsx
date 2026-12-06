@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { confirmJournal, deleteJournalNote, errors, fetchAgentCapabilities, fetchCapabilities,
   fetchContextOptions, fetchJournalNote, fetchJournalSession, previewJournal, recoverJournalSession,
   saveJournalNote, JournalRequestError, type JournalPreview, type JournalRequest, type JournalSession } from "./api";
+import { IS_CLOUD_MODE } from "@/lib/app-mode";
 import { conversationRequest, followUpRequest, runIsActive } from "./state";
 
 export type JournalMode = JournalRequest["task_type"];
@@ -213,11 +214,11 @@ export const EmbeddedJournalComposer = React.forwardRef<EmbeddedJournalHandle, P
         }
       }}
       onChange={(event) => update({ question: event.target.value })} placeholder="例如：这只股票还能买吗？结合我的持仓，下一步该怎么做？" />
-    <div className="flex items-center justify-between gap-2">
+    <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="text-xs text-muted-foreground" role="status">{busy ? "正在核对资料并分析…" : active ? "正在自主研究，可在上方查看进度" : "自动结合持仓、相关手记与市场资料 · ⌘ / Ctrl + Enter 发送"}</span>
       <Button title="发送问题" aria-label="发送问题" disabled={!draft.question.trim() || busy || active || Boolean(pendingSnapshot) || awaitingConfirmation} onClick={() => void submit(draft.question)}><ArrowUpIcon />{busy || active ? "核对中" : "预览发送范围"}</Button>
     </div>
-    {awaitingConfirmation && preview ? <div className="grid gap-2 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm"><p className="font-medium">请确认本轮发送范围</p><p>将发送 {preview.facts.length} 项市场事实和 {Object.keys(preview.private_context ?? {}).length} 类本地资料；排除项与未取得资料已在快照中标明。确认后才会调用模型。</p><div className="flex gap-2"><Button size="sm" onClick={() => void confirmPreview()}>确认发送</Button><Button size="sm" variant="outline" onClick={() => { setAwaitingConfirmation(false); setPreview(null); }}>取消</Button></div></div> : null}
+    {awaitingConfirmation && preview ? <div className="grid gap-2 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm"><p className="font-medium">请确认本轮发送范围</p><p>将发送 {preview.facts.length} 项市场事实和 {Object.keys(preview.private_context ?? {}).length} 类{IS_CLOUD_MODE ? "个人资料" : "本地资料"}；排除项与未取得资料已在快照中标明。确认后才会调用模型。</p><div className="flex gap-2"><Button size="sm" onClick={() => void confirmPreview()}>确认发送</Button><Button size="sm" variant="outline" onClick={() => { setAwaitingConfirmation(false); setPreview(null); }}>取消</Button></div></div> : null}
     {pendingSnapshot ? <Button variant="outline" disabled={busy} onClick={() => void recover()}><RotateCcwIcon />查询原记录</Button> : null}
     {error ? <p role="alert" className="break-words text-sm text-destructive">{error}</p> : null}
     {!error && session?.turns.at(-1)?.status === "failed" && !session.turns.at(-1)?.run ? <p role="status" className="break-words text-sm text-destructive">{errors[session.turns.at(-1)!.error_code] ?? "本轮未能完成，问题与快照已保留。"}</p> : null}

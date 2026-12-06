@@ -538,7 +538,7 @@ export function QuantAnalysisView() {
               </Card>
             ))
           ) : (
-            <p className="text-sm text-muted-foreground">暂无本地报告。</p>
+            <p className="text-sm text-muted-foreground">{IS_CLOUD_MODE ? "暂无量化分析报告。" : "暂无本地报告。"}</p>
           )}
         </aside>
       </div>
