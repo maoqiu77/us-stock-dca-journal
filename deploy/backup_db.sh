@@ -62,7 +62,10 @@ if ! docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" exec -T postgres \
   die 'Database dump failed. Check the Compose project, database container, and user access.'
 fi
 [[ -s "$BACKUP_FILE" ]] && gzip -t "$BACKUP_FILE" || die 'Invalid or empty compressed dump.'
-if ! gcloud --quiet storage cp --if-generation-match=0 "$BACKUP_FILE" \
+# Disable parallel composite uploads so larger dumps do not create temporary
+# component objects that require object-delete permissions to clean up.
+if ! CLOUDSDK_STORAGE_PARALLEL_COMPOSITE_UPLOAD_ENABLED=false \
+  gcloud --quiet storage cp --if-generation-match=0 "$BACKUP_FILE" \
   "${GCS_BACKUP_URI%/}/${BACKUP_FILE##*/}" >/dev/null 2>&1; then
   die 'Upload failed. Check the bucket URI, service account, and VM access scope.'
 fi

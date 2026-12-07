@@ -86,3 +86,11 @@ test("AI calendar and trade ledger preserve Phase 3B mobile safeguards", () => {
   assert.doesNotMatch(ledgerView, /<SelectValue\s*\/>/);
   assert.ok((ledgerView.match(/h-11 text-base/g) ?? []).length >= 6);
 });
+
+test("GCS backup script and deploy guide preserve GCE permission and upload safeguards", () => {
+  const backupScript = read("../../../../../deploy/backup_db.sh");
+  const deployReadme = read("../../../../../deploy/README.md");
+  assert.match(backupScript, /CLOUDSDK_STORAGE_PARALLEL_COMPOSITE_UPLOAD_ENABLED=false/);
+  assert.match(deployReadme, /roles\/storage\.objectViewer/);
+  assert.match(deployReadme, /\/snap\/bin/);
+});
