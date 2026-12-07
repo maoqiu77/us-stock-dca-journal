@@ -45,3 +45,32 @@ test("cloud login and settings share disclosures and omit local updater", () => 
   assert.match(cloud, /<CloudAccountDataCard/);
   assert.doesNotMatch(cloud, /<SoftwareUpdateCard/);
 });
+
+test("healthy workspaces keep recovery controls and empty review notices out of the shell", () => {
+  const ledger = read("./trading-data-context.tsx");
+  assert.match(ledger, /const saveStatusPanel = hasSaveIssue \? \([\s\S]*?\) : null/);
+  assert.match(ledger, /exportBrowserDrafts: \(\) => void/);
+  assert.match(ledger, /downloadFullLocalBackup: \(\) => Promise<void>/);
+  const records = read("../ai-journal/user-records-panel.tsx");
+  assert.match(records, /export function UserRecordsProvider/);
+  assert.match(records, /export function useUserRecords/);
+  assert.match(records, /due\.length > 0 && \(!activeView \|\| activeView === "overview" \|\| activeView === "ai"\)/);
+  const topBar = read("../../components/layout/top-bar.tsx");
+  assert.match(topBar, /const showMarketRefresh = activeView === "overview" \|\| activeView === "market-board" \|\| activeView === "quant"/);
+  assert.match(topBar, /\{showMarketRefresh && <Tooltip>/);
+  assert.match(topBar, /<header[^>]*env\(safe-area-inset-top\)[^>]*>\s*<div className="flex h-14/);
+});
+
+test("login redesign preserves both app modes, auth entry points and mobile controls", () => {
+  const login = read("../../app/login/page.tsx");
+  assert.match(login, /if \(!IS_CLOUD_MODE \|\| auth\.user\) router\.replace\("\/"\)/);
+  assert.match(login, /if \(!IS_CLOUD_MODE \|\| auth\.user\) return null/);
+  for (const action of ["signInWithGoogle", "signInWithEmail", "signUpWithEmail", "resetPassword"]) assert.ok(login.includes(`auth.${action}`), action);
+  assert.match(login, /type=\{showPassword \? "text" : "password"\}/);
+  assert.match(login, /"隐藏密码" : "显示密码"/);
+  assert.match(login, /setShowPassword\(false\)/);
+  assert.match(login, /env\(safe-area-inset-top\)/);
+  assert.match(login, /env\(safe-area-inset-bottom\)/);
+  assert.equal((login.match(/text-base md:text-sm/g) ?? []).length, 2);
+  assert.match(login, /<ComplianceNotice compact/);
+});

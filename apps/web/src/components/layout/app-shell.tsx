@@ -27,8 +27,8 @@ export function AppShell({
     <SidebarProvider defaultOpen>
       <AppSidebar activeView={activeView} onViewChange={onViewChange} />
       <SidebarInset className="min-w-0 overflow-x-clip">
-        <TopBar activeView={activeView} onMarketRefresh={onMarketRefresh} />
-        <main className={isMarketView ? "min-h-[calc(100svh-3.5rem)] min-w-0 bg-background px-3 pt-3 pb-[calc(5.25rem+env(safe-area-inset-bottom))] sm:px-4 sm:pt-4 md:p-5 xl:p-6" : "min-h-[calc(100svh-3.5rem)] min-w-0 bg-background p-3 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:p-4"}>
+        <TopBar activeView={activeView} onViewChange={onViewChange} onMarketRefresh={onMarketRefresh} />
+        <main className={isMarketView ? "min-h-[calc(100svh-3.5rem)] min-w-0 bg-background px-3.5 pt-4 pb-[calc(5.25rem+env(safe-area-inset-bottom))] sm:px-5 md:p-6" : "min-h-[calc(100svh-3.5rem)] min-w-0 bg-background px-3.5 pt-4 pb-[calc(5.25rem+env(safe-area-inset-bottom))] sm:px-5 md:p-5"}>
           {children}
         </main>
       </SidebarInset>

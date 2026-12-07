@@ -16,7 +16,6 @@ import { LedgerWriter, changedFields, type SaveStatus, type WriterSnapshot } fro
 import { useAuth } from "@/features/auth/auth-context";
 import { captureAuthSession } from "@/features/auth/auth-client";
 import { cloudDraftPrefix, IS_CLOUD_MODE } from "@/lib/app-mode";
-import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -57,6 +56,8 @@ type TradingDataContextValue = {
   exportPersonalData: (format: "json" | "csv") => Promise<void>;
   importPersonalDataFile: (file: File | undefined) => Promise<void>;
   importBusy: boolean;
+  exportBrowserDrafts: () => void;
+  downloadFullLocalBackup: () => Promise<void>;
   storageStatus: StorageStatus;
   derivedPositions: ReturnType<typeof derivePositions>;
   holdingCost: number;
@@ -109,7 +110,6 @@ export function TradingDataProvider({
   const isCloud = IS_CLOUD_MODE;
   const storageKey = isCloud && user ? cloudDraftPrefix(user.uid) : TRADING_DATA_STORAGE_KEY;
   const importing = React.useRef(false);
-  const uploadInput = React.useRef<HTMLInputElement>(null);
   const [importBusy, setImportBusy] = React.useState(false);
   const [state, setState] = React.useState<TradingDataState>(DEFAULT_TRADING_DATA);
   const [storageStatus, setStorageStatus] =
@@ -368,6 +368,13 @@ export function TradingDataProvider({
     }
   }, [isCloud]);
 
+  const exportBrowserDrafts = React.useCallback(() => exportDrafts(saveInfo, storageKey), [saveInfo, storageKey]);
+  const downloadFullLocalBackup = React.useCallback(async () => {
+    if (isCloud) return;
+    try { downloadBlob(await downloadLocalBackup(), "持仓手记-完整本地备份.zip"); }
+    catch (error) { setLocalWarning(String(error)); }
+  }, [isCloud]);
+
   const value = React.useMemo<TradingDataContextValue>(
     () => ({
       state,
@@ -375,6 +382,8 @@ export function TradingDataProvider({
       exportPersonalData,
       importPersonalDataFile,
       importBusy,
+      exportBrowserDrafts,
+      downloadFullLocalBackup,
       storageStatus,
       derivedPositions,
       holdingCost,
@@ -411,6 +420,8 @@ export function TradingDataProvider({
       exportPersonalData,
       importPersonalDataFile,
       importBusy,
+      exportBrowserDrafts,
+      downloadFullLocalBackup,
       observeTicker,
       removePosition,
       removeTrade,
@@ -429,49 +440,34 @@ export function TradingDataProvider({
     ]
   );
 
-  const saveStatusPanel = (
-      <Alert className="rounded-none border-x-0" role="status">
-        <AlertTitle>{isCloud && storageStatus === "api" ? "已写入云端账本" : SAVE_LABELS[storageStatus]}</AlertTitle>
-        <AlertDescription className="flex flex-col gap-2">
-          {saveInfo.message && <p>{saveInfo.message}</p>}
-          {localWarning && <p>{localWarning}</p>}
-          {saveInfo.remote && <details>
-            <summary>查看差异：{changedFields(state as unknown as Record<string, unknown>, saveInfo.remote.state as unknown as Record<string, unknown>).join("、")}</summary>
-            <div className="grid max-h-64 grid-cols-2 gap-4 overflow-auto">
-              <pre className="text-xs">浏览器候选{JSON.stringify(state, null, 2)}</pre>
-              <pre className="text-xs">数据库候选{JSON.stringify(saveInfo.remote.state, null, 2)}</pre>
-            </div>
-          </details>}
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" onClick={() => exportDrafts(saveInfo, storageKey)}>导出所有浏览器草稿</Button>
-            {!["loading", "saving", "api"].includes(storageStatus) && <Button size="sm" variant="outline" onClick={() => void writerRef.current?.connect()}>重新连接 / 核验回执</Button>}
-            {saveInfo.remote && <>
-              <Button size="sm" variant="outline" onClick={() => resolveCandidate("remote")}>保留草稿，采用数据库版本</Button>
-              <Button size="sm" variant="outline" onClick={() => resolveCandidate("local")}>确认以浏览器候选替换此数据库版本</Button>
-            </>}
-            {isCloud ? <>
-              <Button size="sm" variant="outline" onClick={() => void exportPersonalData("json")}>导出个人数据（JSON）</Button>
-              <Button size="sm" variant="outline" onClick={() => void exportPersonalData("csv")}>导出交易流水（CSV）</Button>
-              <Input type="file" hidden className="hidden" accept=".json,.csv" ref={uploadInput} onChange={(event) => {
-                const file = event.currentTarget.files?.[0];
-                event.currentTarget.value = "";
-                void importPersonalDataFile(file);
-              }} />
-              <Button size="sm" variant="outline" disabled={importBusy || storageStatus !== "api"} onClick={() => uploadInput.current?.click()}>导入账本（JSON / CSV）</Button>
-            </> : (
-            <Button size="sm" variant="outline" onClick={async () => {
-              try { downloadBlob(await downloadLocalBackup(), "持仓手记-完整本地备份.zip"); }
-              catch (error) { setLocalWarning(String(error)); }
-            }}>下载数据库完整备份（不含密钥）</Button>
-            )}
+  const hasSaveIssue = Boolean(localWarning) || Boolean(saveInfo.remote) ||
+    storageStatus === "local" || storageStatus === "error" || storageStatus === "conflict" || storageStatus === "unknown";
+  const saveStatusPanel = hasSaveIssue ? (
+    <Alert variant={storageStatus === "error" || storageStatus === "conflict" ? "destructive" : "default"} className="mb-4 rounded-xl" role="status">
+      <AlertTitle>{storageStatus === "api" ? "数据操作提示" : SAVE_LABELS[storageStatus]}</AlertTitle>
+      <AlertDescription className="flex flex-col gap-2">
+        {saveInfo.message && <p>{saveInfo.message}</p>}
+        {localWarning && <p>{localWarning}</p>}
+        {saveInfo.remote && <details>
+          <summary>查看差异：{changedFields(state as unknown as Record<string, unknown>, saveInfo.remote.state as unknown as Record<string, unknown>).join("、")}</summary>
+          <div className="grid max-h-64 grid-cols-2 gap-4 overflow-auto">
+            <pre className="text-xs">浏览器候选{JSON.stringify(state, null, 2)}</pre>
+            <pre className="text-xs">数据库候选{JSON.stringify(saveInfo.remote.state, null, 2)}</pre>
           </div>
-          {isCloud ? <p>JSON 导入仅替换账本。CSV 导入追加交易。</p> : <>
-          {storageStatus !== "api" && <p>仅数据库回执确认后才算写账。完整备份不包含未提交的浏览器草稿，请单独导出。</p>}
-          <details><summary>恢复与损坏诊断说明</summary><p>保留原始数据库。先使用本地恢复工具在新目录校验备份，再停止 API 服务后切换；旧目录会保留为恢复点。操作命令见项目“优化/U02_备份恢复说明.md”。旧热拷贝 ZIP 不会被自动覆盖恢复，未决 AI 请求不会重发。</p></details>
+        </details>}
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" onClick={exportBrowserDrafts}>导出所有浏览器草稿</Button>
+          {!["loading", "saving", "api"].includes(storageStatus) && <Button size="sm" variant="outline" onClick={() => void writerRef.current?.connect()}>重新连接 / 核验回执</Button>}
+          {saveInfo.remote && <>
+            <Button size="sm" variant="outline" onClick={() => resolveCandidate("remote")}>保留草稿，采用数据库版本</Button>
+            <Button size="sm" variant="outline" onClick={() => resolveCandidate("local")}>确认以浏览器候选替换此数据库版本</Button>
           </>}
-        </AlertDescription>
-      </Alert>
-  );
+          {storageStatus === "api" && localWarning && <Button size="sm" variant="ghost" onClick={() => setLocalWarning("")}>关闭提示</Button>}
+        </div>
+        {!isCloud && storageStatus !== "api" && <p>仅数据库回执确认后才算写账。完整备份不包含未提交的浏览器草稿，请单独导出。</p>}
+      </AlertDescription>
+    </Alert>
+  ) : null;
   return (
     <TradingDataContext.Provider value={value}>
       <SaveStatusContext.Provider value={saveStatusPanel}>{children}</SaveStatusContext.Provider>

@@ -19,7 +19,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { DashboardView } from "@/features/platform/views/dashboard-view";
 import { TradingDataProvider, TradingSaveStatus } from "@/features/platform/trading-data-context";
 import type { PlatformView } from "@/features/platform/types";
-import { UserRecordsPanel } from "@/features/ai-journal/user-records-panel";
+import { UserRecordsPanel, UserRecordsProvider } from "@/features/ai-journal/user-records-panel";
 
 const ONBOARDING_STORAGE_KEY = "stock-platform-onboarding-v1";
 const ACTIVE_VIEW_STORAGE_KEY = "stock-platform-active-view-v1";
@@ -146,31 +146,33 @@ export function PlatformWorkspace() {
 
   return (
     <TradingDataProvider>
-      <AppShell
-        activeView={activeView}
-        onMarketRefresh={refreshMarketData}
-        onViewChange={changeActiveView}
-      >
-        <TradingSaveStatus />
-        <UserRecordsPanel />
-        {activeView === "overview" ? (
-          <DashboardView marketRefreshKey={marketRefreshKey} />
-        ) : null}
-        {activeView === "market-board" ? (
-          <MarketBoardView marketRefreshKey={marketRefreshKey} />
-        ) : null}
-        {activeView === "quant" ? <QuantAnalysisView /> : null}
-        {activeView === "ai" ? <AiAdviceView /> : null}
-        {activeView === "data" ? <DataManagementView /> : null}
-        {activeView === "ai-settings" ? <AiModelSettingsView /> : null}
-      </AppShell>
-      <FirstRunOnboarding
-        open={showOnboarding}
-        onOpenChange={handleOnboardingOpenChange}
-        onDismiss={dismissOnboarding}
-        onOpenData={() => openOnboardingView("data")}
-        onOpenAiSettings={() => openOnboardingView("ai-settings")}
-      />
+      <UserRecordsProvider>
+        <AppShell
+          activeView={activeView}
+          onMarketRefresh={refreshMarketData}
+          onViewChange={changeActiveView}
+        >
+          <TradingSaveStatus />
+          <UserRecordsPanel activeView={activeView} />
+          {activeView === "overview" ? (
+            <DashboardView marketRefreshKey={marketRefreshKey} />
+          ) : null}
+          {activeView === "market-board" ? (
+            <MarketBoardView marketRefreshKey={marketRefreshKey} />
+          ) : null}
+          {activeView === "quant" ? <QuantAnalysisView /> : null}
+          {activeView === "ai" ? <AiAdviceView /> : null}
+          {activeView === "data" ? <DataManagementView /> : null}
+          {activeView === "ai-settings" ? <AiModelSettingsView /> : null}
+        </AppShell>
+        <FirstRunOnboarding
+          open={showOnboarding}
+          onOpenChange={handleOnboardingOpenChange}
+          onDismiss={dismissOnboarding}
+          onOpenData={() => openOnboardingView("data")}
+          onOpenAiSettings={() => openOnboardingView("ai-settings")}
+        />
+      </UserRecordsProvider>
     </TradingDataProvider>
   );
 }

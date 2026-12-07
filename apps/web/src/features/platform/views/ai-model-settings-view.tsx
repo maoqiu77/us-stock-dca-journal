@@ -16,6 +16,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { saveAiSettings, testAiSettings, type AiProtocol, type AiSettingsInput } from "@/features/platform/api";
 import { connectionAddress, connectionError } from "@/features/platform/ai-connection-form";
@@ -45,7 +46,7 @@ export function AiModelSettingsView() {
   return (
     <div className="grid gap-3 xl:grid-cols-2 xl:items-start">
       <AiConnectionCard />
-      <ResearchSettingsCard />
+      <div className="grid min-w-0 gap-3"><ResearchSettingsCard /><LocalBackupCard /></div>
       <div className="xl:col-span-2">
         <SoftwareUpdateCard />
       </div>
@@ -55,7 +56,7 @@ export function AiModelSettingsView() {
 
 function CloudAccountDataCard() {
   const { user, signOut } = useAuth();
-  const { exportPersonalData, importPersonalDataFile, importBusy, storageStatus } = useTradingData();
+  const { exportPersonalData, importPersonalDataFile, importBusy, storageStatus, exportBrowserDrafts } = useTradingData();
   const input = React.useRef<HTMLInputElement>(null);
   return (
     <Card>
@@ -64,17 +65,23 @@ function CloudAccountDataCard() {
         <CardDescription className="break-all">{user?.email ?? user?.displayName ?? "当前账号"}</CardDescription>
         <Badge variant="secondary">账号数据严格隔离</Badge>
       </CardHeader>
-      <CardContent className="grid gap-2">
+      <CardContent className="grid gap-3">
         <p className="text-sm text-muted-foreground">JSON 导入仅替换当前账号的账本；CSV 导入追加交易。导出不包含 API 密钥。</p>
-        <Button variant="outline" className="min-h-11" onClick={() => void exportPersonalData("json")}>导出个人数据（JSON）</Button>
-        <Button variant="outline" className="min-h-11" onClick={() => void exportPersonalData("csv")}>导出交易流水（CSV）</Button>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <Button variant="outline" className="min-h-11" onClick={() => void exportPersonalData("json")}>导出个人数据（JSON）</Button>
+          <Button variant="outline" className="min-h-11" onClick={() => void exportPersonalData("csv")}>导出交易流水（CSV）</Button>
+        </div>
         <Input type="file" hidden className="hidden" accept=".json,.csv" ref={input} onChange={(event) => {
           const file = event.currentTarget.files?.[0];
           event.currentTarget.value = "";
           void importPersonalDataFile(file);
         }} />
         <Button variant="outline" className="min-h-11" disabled={importBusy || storageStatus !== "api"} onClick={() => input.current?.click()}>导入账本（JSON / CSV）</Button>
-        <Button variant="outline" className="min-h-11" onClick={() => void signOut().catch(() => toast.error("退出失败，请重试。"))}>退出登录</Button>
+        <Separator />
+        <div className="grid gap-2 sm:grid-cols-2">
+          <Button variant="ghost" className="min-h-11 text-muted-foreground" onClick={exportBrowserDrafts}>导出浏览器草稿（排查用）</Button>
+          <Button variant="outline" className="min-h-11 text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={() => void signOut().catch(() => toast.error("退出失败，请重试。"))}>退出登录</Button>
+        </div>
       </CardContent>
     </Card>
   );
@@ -229,6 +236,28 @@ function AiConnectionCard() {
             </FieldGroup>
           </fieldset>
         )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function LocalBackupCard() {
+  const { downloadFullLocalBackup, exportBrowserDrafts } = useTradingData();
+  return (
+    <Card>
+      <CardHeader className="border-b">
+        <CardTitle>本地备份与草稿</CardTitle>
+        <CardDescription>导出完整本地数据库或浏览器未提交草稿（不含 API 密钥）</CardDescription>
+      </CardHeader>
+      <CardContent className="grid gap-3">
+        <div className="grid gap-2 sm:grid-cols-2">
+          <Button variant="outline" className="min-h-11 whitespace-normal" onClick={() => void downloadFullLocalBackup()}>下载数据库完整备份（不含密钥）</Button>
+          <Button variant="outline" className="min-h-11" onClick={exportBrowserDrafts}>导出所有浏览器草稿</Button>
+        </div>
+        <details className="text-xs text-muted-foreground">
+          <summary className="cursor-pointer font-medium text-foreground/80">恢复与损坏诊断说明</summary>
+          <p className="mt-2 leading-relaxed">保留原始数据库。先使用本地恢复工具在新目录校验备份，再停止 API 服务后切换；旧目录会保留为恢复点。操作命令见项目“优化/U02_备份恢复说明.md”。旧热拷贝 ZIP 不会被自动覆盖恢复，未决 AI 请求不会重发。</p>
+        </details>
       </CardContent>
     </Card>
   );

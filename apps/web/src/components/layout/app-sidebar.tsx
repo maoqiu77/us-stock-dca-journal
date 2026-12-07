@@ -40,12 +40,12 @@ export function AppSidebar({
       <SidebarHeader>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton size="lg" isActive>
-              <CandlestickChartIcon />
+            <SidebarMenuButton size="lg" onClick={() => selectView("overview")} aria-label="持仓手记 · 返回总览">
+              <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground group-data-[collapsible=icon]:size-6"><CandlestickChartIcon className="size-4" aria-hidden /></div>
               <div className="grid flex-1 text-left text-sm leading-tight">
-                <span className="truncate font-medium">Stock Lab</span>
+                <span className="truncate font-semibold tracking-tight">持仓手记</span>
                 <span className="truncate text-xs text-muted-foreground">
-                  {IS_CLOUD_MODE ? "云端多用户版" : "Local Research"}
+                  {IS_CLOUD_MODE ? "云端投资手记" : "本地投资手记"}
                 </span>
               </div>
             </SidebarMenuButton>

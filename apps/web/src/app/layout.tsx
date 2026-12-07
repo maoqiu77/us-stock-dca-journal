@@ -14,7 +14,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "股票交易平台",
+  title: "持仓手记",
   manifest: "/manifest.json",
   applicationName: "持仓手记",
   appleWebApp: { capable: true, statusBarStyle: "default", title: "持仓手记" },

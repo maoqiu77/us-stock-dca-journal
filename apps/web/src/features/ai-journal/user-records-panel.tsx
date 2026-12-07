@@ -1,6 +1,8 @@
 "use client";
 
 import * as React from "react";
+import { NotebookPenIcon } from "lucide-react";
+import type { PlatformView } from "@/features/platform/types";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,35 +21,64 @@ export function SaveJudgmentButton({ turnId, scope }: { turnId: string; scope: s
     {open ? <RecordEditor source={{ turnId, scope }} onClose={() => setOpen(false)} /> : null}</>;
 }
 
-export function UserRecordsPanel() {
+type UserRecordsControls = {
+  openDialog: () => void;
+  openEditor: (editor: Editor) => void;
+  due: UserRecord[];
+  dueCount: number;
+  isLoading: boolean;
+  isError: boolean;
+};
+
+const UserRecordsContext = React.createContext<UserRecordsControls>({
+  openDialog: () => {}, openEditor: () => {}, due: [], dueCount: 0, isLoading: false, isError: false,
+});
+
+export function useUserRecords() {
+  return React.useContext(UserRecordsContext);
+}
+
+export function UserRecordsProvider({ children }: { children: React.ReactNode }) {
   const query = useQuery({ queryKey: recordKey, queryFn: fetchUserRecords, refetchOnWindowFocus: true });
   const [open, setOpen] = React.useState(false);
   const [editor, setEditor] = React.useState<Editor | null>(null);
   const items = query.data?.items ?? [];
   const due = dueRecords(items, beijingDay());
   const policy = items.find(item => item.kind === "investment_policy");
-  return <section aria-label="判断与日期复盘" className="mb-4 grid gap-2 rounded-lg border p-3">
-    <PendingRecordRecovery />
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <p className="text-sm">{query.isError ? "判断与复盘暂时无法读取" : query.isLoading ? "正在读取日期复盘…" : `到期复盘 ${due.length} 条`}<span className="ml-2 text-xs text-muted-foreground">打开应用时检查 · 无后台通知</span></p>
-      <Button variant="outline" size="sm" onClick={() => { setOpen(true); void query.refetch(); }}>我的判断与投资政策</Button>
-    </div>
-    {due.slice(0, 3).map(item => <Button key={item.id} variant="ghost" className="h-auto justify-start whitespace-normal text-left" onClick={() => setEditor({ item })}>{item.review_date} · {item.scope} · {stances[item.stance]}</Button>)}
-    <Dialog open={open} onOpenChange={setOpen}><DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
+  const openDialog = () => { setOpen(true); void query.refetch(); };
+  return <UserRecordsContext.Provider value={{ openDialog, openEditor: setEditor, due, dueCount: due.length, isLoading: query.isLoading, isError: query.isError }}>
+    {children}
+    <Dialog open={open} onOpenChange={setOpen}><DialogContent className="max-h-[88dvh] overflow-y-auto sm:max-w-2xl max-sm:top-auto max-sm:bottom-0 max-sm:translate-y-0 max-sm:max-w-full max-sm:rounded-b-none max-sm:pb-[calc(1rem+env(safe-area-inset-bottom))]">
       <DialogHeader><DialogTitle>我的判断与投资政策</DialogTitle><DialogDescription>仅保存用户确认的原文。判断和政策不写入交易，也不会自动发送给 AI。</DialogDescription></DialogHeader>
       {query.isError ? <Button onClick={() => void query.refetch()}>读取失败，重试</Button> : null}
       {query.isLoading ? <p>读取中…</p> : null}
       <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => setEditor({})}>手动记判断</Button><Button variant="outline" disabled={query.isLoading || query.isError} onClick={() => setEditor({ item: policy, policy: true })}>{policy ? "修订投资政策" : "自愿填写投资政策"}</Button></div>
-      {items.map(item => <div key={item.id} className="grid gap-2 rounded-lg border p-3">
+      {items.map(item => <div key={item.id} className="grid min-w-0 gap-2 rounded-xl border bg-muted/20 p-3">
         <p className="font-medium">{item.kind === "investment_policy" ? "投资政策" : item.scope} · v{item.version} · {item.status === "active" ? "有效" : item.status === "completed" ? "已完成" : "已取消"}</p>
         <p className="whitespace-pre-wrap break-words text-sm">{item.reason}</p>
         <p className="text-xs text-muted-foreground">{item.review_date ? `复盘日期 ${item.review_date}` : "未设复盘日期"} · 确认于 {recordTime(item.confirmed_at)}</p>
         <Button variant="outline" onClick={() => setEditor({ item })}>打开 / 复盘 / 查看旧版</Button>
       </div>)}
-      {!items.length && !query.isLoading && !query.isError ? <p className="text-sm text-muted-foreground">还没有确认的判断或政策。</p> : null}
+      {!items.length && !query.isLoading && !query.isError ? <p className="rounded-xl bg-muted/40 p-4 text-sm text-muted-foreground">还没有确认的判断或政策。</p> : null}
     </DialogContent></Dialog>
     {editor ? <RecordEditor {...editor} onClose={() => setEditor(null)} /> : null}
-  </section>;
+  </UserRecordsContext.Provider>;
+}
+
+export function UserRecordsPanel({ activeView }: { activeView?: PlatformView }) {
+  const { due, openDialog, openEditor } = useUserRecords();
+  return <>
+    <PendingRecordRecovery />
+    {due.length > 0 && (!activeView || activeView === "overview" || activeView === "ai") && (
+      <section aria-label="到期复盘提醒" className="mb-4 flex flex-col gap-2 rounded-xl border border-primary/20 bg-primary/5 p-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="flex items-center gap-2 text-sm font-medium"><NotebookPenIcon className="size-4" aria-hidden />有 {due.length} 条投资判断到期复盘</p>
+          <Button variant="outline" size="sm" onClick={openDialog}>查看全部</Button>
+        </div>
+        {due.slice(0, 3).map(item => <Button key={item.id} variant="ghost" className="h-auto justify-start whitespace-normal text-left" onClick={() => openEditor({ item })}>{item.review_date} · {item.scope} · {stances[item.stance]}</Button>)}
+      </section>
+    )}
+  </>;
 }
 
 function RecordEditor({ item, source, policy, onClose }: Editor & { onClose: () => void }) {
@@ -96,12 +127,12 @@ function RecordEditor({ item, source, policy, onClose }: Editor & { onClose: () 
         const action = key as RecordDraft["action"];
         setDraft({ ...recordDraft(item), action, status: action === "complete" ? "completed" : action === "cancel" ? "cancelled" : "active", review_date: action === "maintain" || action === "complete" || action === "cancel" ? null : item.review_date }); setConfirmed(false);
       }}>{label}</Button>)}</div> : null}
-      <label className="grid gap-1 text-sm">范围<Input value={draft.scope} readOnly={!editable} maxLength={200} onChange={event => change("scope", event.target.value)} /></label>
+      <label className="grid gap-1 text-sm">范围<Input className="text-base md:text-sm" value={draft.scope} readOnly={!editable} maxLength={200} onChange={event => change("scope", event.target.value)} /></label>
       {!isPolicy ? <div className="flex flex-wrap gap-2" aria-label="立场">{Object.entries(stances).map(([key, label]) => <Button key={key} type="button" size="sm" disabled={!editable} variant={draft.stance === key ? "default" : "outline"} onClick={() => change("stance", key as RecordDraft["stance"])}>{label}</Button>)}</div> : null}
-      <label className="grid gap-1 text-sm">{isPolicy ? "政策说明" : "我的理由"}<Textarea value={draft.reason} readOnly={!editable} maxLength={6000} onChange={event => change("reason", event.target.value)} /></label>
-      {isPolicy ? ([['horizon', '投资期限'], ['cash_needs', '预算 / 现金需要'], ['restrictions', '限制'], ['goals', '目标']] as const).map(([key, label]) => <label key={key} className="grid gap-1 text-sm">{label}<Textarea value={draft[key]} maxLength={1000} onChange={event => change(key, event.target.value)} /></label>) : <>
-        {draft.status === "active" ? <label className="grid gap-1 text-sm">复盘日期（可留空）<Input type="date" value={draft.review_date ?? ""} onChange={event => change("review_date", event.target.value || null)} /></label> : null}
-        {item ? <label className="grid gap-1 text-sm">本次新增事实 / 复盘说明<Textarea value={draft.new_facts} maxLength={6000} onChange={event => change("new_facts", event.target.value)} /></label> : null}
+      <label className="grid gap-1 text-sm">{isPolicy ? "政策说明" : "我的理由"}<Textarea className="text-base md:text-sm" value={draft.reason} readOnly={!editable} maxLength={6000} onChange={event => change("reason", event.target.value)} /></label>
+      {isPolicy ? ([['horizon', '投资期限'], ['cash_needs', '预算 / 现金需要'], ['restrictions', '限制'], ['goals', '目标']] as const).map(([key, label]) => <label key={key} className="grid gap-1 text-sm">{label}<Textarea className="text-base md:text-sm" value={draft[key]} maxLength={1000} onChange={event => change(key, event.target.value)} /></label>) : <>
+        {draft.status === "active" ? <label className="grid gap-1 text-sm">复盘日期（可留空）<Input className="text-base md:text-sm" type="date" value={draft.review_date ?? ""} onChange={event => change("review_date", event.target.value || null)} /></label> : null}
+        {item ? <label className="grid gap-1 text-sm">本次新增事实 / 复盘说明<Textarea className="text-base md:text-sm" value={draft.new_facts} maxLength={6000} onChange={event => change("new_facts", event.target.value)} /></label> : null}
       </>}
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-primary" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />我确认以上内容代表我自己的判断{isPolicy ? "与政策" : ""}</label>
     </fieldset>
