@@ -14,6 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
+  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
@@ -145,7 +146,7 @@ export function DataManagementView() {
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-3">
+    <div className="flex min-w-0 flex-col gap-4">
       <PositionScreenshotImport />
       <Card ref={formRef}>
         <CardHeader className="border-b">
@@ -164,6 +165,7 @@ export function DataManagementView() {
                 <FieldLabel htmlFor="trade-date">日期</FieldLabel>
                 <Input
                   id="trade-date"
+                  className="h-11 text-base md:h-9 md:text-sm"
                   type="date"
                   value={tradeDraft.date}
                   disabled={entryAction === "仅观察"}
@@ -179,6 +181,7 @@ export function DataManagementView() {
                 <FieldLabel htmlFor="trade-ticker">标的</FieldLabel>
                 <Input
                   id="trade-ticker"
+                  className="h-11 text-base uppercase md:h-9 md:text-sm"
                   value={tradeDraft.ticker}
                   placeholder="例如 NVDA"
                   onChange={(event) =>
@@ -197,8 +200,8 @@ export function DataManagementView() {
                     setAssetType(value === "ETF" ? "ETF" : "STOCK")
                   }
                 >
-                  <SelectTrigger id="trade-asset-type">
-                    <SelectValue />
+                  <SelectTrigger id="trade-asset-type" className="w-full text-base data-[size=default]:h-11 md:text-sm md:data-[size=default]:h-9">
+                    <SelectValue>{assetType === "ETF" ? "ETF" : "股票"}</SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="STOCK">股票</SelectItem>
@@ -223,25 +226,28 @@ export function DataManagementView() {
                     }
                   }}
                   variant="outline"
-                  size="sm"
                   className="w-full flex-wrap sm:w-fit"
                 >
                   <ToggleGroupItem
                     value="买入"
                     aria-label="买入"
-                    className="data-[state=on]:border-trade-buy/30 data-[state=on]:bg-trade-buy/10 data-[state=on]:text-trade-buy data-[state=on]:hover:bg-trade-buy/15"
+                    className="min-h-11 flex-1 sm:flex-initial md:min-h-9 data-[state=on]:border-trade-buy/30 data-[state=on]:bg-trade-buy/10 data-[state=on]:text-trade-buy data-[state=on]:hover:bg-trade-buy/15"
                   >
                     买入
                   </ToggleGroupItem>
                   <ToggleGroupItem
                     value="卖出"
                     aria-label="卖出"
-                    className="data-[state=on]:border-trade-sell/30 data-[state=on]:bg-trade-sell/10 data-[state=on]:text-trade-sell data-[state=on]:hover:bg-trade-sell/15"
+                    className="min-h-11 flex-1 sm:flex-initial md:min-h-9 data-[state=on]:border-trade-sell/30 data-[state=on]:bg-trade-sell/10 data-[state=on]:text-trade-sell data-[state=on]:hover:bg-trade-sell/15"
                   >
                     卖出
                   </ToggleGroupItem>
                   {!isEditingTrade ? (
-                    <ToggleGroupItem value="仅观察" aria-label="仅观察">
+                    <ToggleGroupItem
+                      value="仅观察"
+                      aria-label="仅观察"
+                      className="min-h-11 flex-1 sm:flex-initial md:min-h-9"
+                    >
                       <EyeIcon data-icon="inline-start" />
                       仅观察
                     </ToggleGroupItem>
@@ -252,7 +258,9 @@ export function DataManagementView() {
                 <FieldLabel htmlFor="trade-amount">交易金额</FieldLabel>
                 <Input
                   id="trade-amount"
+                  className="h-11 text-base md:h-9 md:text-sm"
                   type="number"
+                  inputMode="decimal"
                   min="0"
                   step="0.0001"
                   value={tradeDraft.amount}
@@ -266,7 +274,9 @@ export function DataManagementView() {
                 <FieldLabel htmlFor="trade-unit-price">单支成本</FieldLabel>
                 <Input
                   id="trade-unit-price"
+                  className="h-11 text-base md:h-9 md:text-sm"
                   type="number"
+                  inputMode="decimal"
                   min="0"
                   step="0.0001"
                   value={tradeDraft.unitPrice}
@@ -280,7 +290,9 @@ export function DataManagementView() {
                 <FieldLabel htmlFor="trade-shares">股数</FieldLabel>
                 <Input
                   id="trade-shares"
+                  className="h-11 text-base md:h-9 md:text-sm"
                   type="number"
+                  inputMode="decimal"
                   min="0"
                   step="0.000001"
                   value={tradeDraft.shares}
@@ -294,6 +306,7 @@ export function DataManagementView() {
                 <FieldLabel htmlFor="trade-note">备注</FieldLabel>
                 <Input
                   id="trade-note"
+                  className="h-11 text-base md:h-9 md:text-sm"
                   value={tradeDraft.note}
                   disabled={entryAction === "仅观察"}
                   onChange={(event) =>
@@ -307,13 +320,13 @@ export function DataManagementView() {
             </div>
             <div className="flex flex-wrap justify-end gap-2">
               {isEditingTrade ? (
-                <Button variant="outline" onClick={resetDraft}>
+                <Button variant="outline" className="min-h-11 sm:min-h-9" onClick={resetDraft}>
                   <XIcon data-icon="inline-start" />
                   取消编辑
                 </Button>
               ) : null}
               <Button
-                className="min-h-11 sm:min-h-8"
+                className="min-h-11 w-full sm:min-h-9 sm:w-auto"
                 onClick={saveEntry}
                 disabled={
                   !tradeDraft.ticker.trim() ||
@@ -345,24 +358,29 @@ export function DataManagementView() {
             交易流水
           </CardTitle>
           <CardDescription>所有持仓数量与成本均由这里的买卖记录计算</CardDescription>
+          <CardAction>
+            <Badge variant="secondary" className="tabular-nums">{tradesNewestFirst.length} 笔</Badge>
+          </CardAction>
         </CardHeader>
         <CardContent className="min-w-0">
           <ul aria-label="交易流水卡片" className="grid gap-3 md:hidden">
             {tradesNewestFirst.map((trade) => (
-              <li key={trade.id} className="grid min-w-0 gap-3 rounded-lg border bg-card p-3 text-sm">
+              <li key={trade.id} className="grid min-w-0 gap-2.5 rounded-lg border bg-card p-3 text-sm">
                 <div className="flex items-start justify-between gap-2">
                   <div className="grid min-w-0 justify-items-start gap-1">
-                    <strong className="break-all">{trade.ticker}</strong>
-                    <Badge variant={trade.action === "买入" ? "buy" : "sell"}>{trade.action}</Badge>
+                    <div className="flex items-center gap-2">
+                      <strong className="break-all">{trade.ticker}</strong>
+                      <Badge variant={trade.action === "买入" ? "buy" : "sell"}>{trade.action}</Badge>
+                    </div>
                     <time className="text-xs text-muted-foreground">{trade.date}</time>
                   </div>
                   <strong className="min-w-0 break-all text-right text-base tabular-nums">{formatMoney(trade.amount)}</strong>
                 </div>
-                <p className="text-muted-foreground">股数 {formatShares(trade.shares)} · 单支成本 {formatMoney(trade.unitPrice)}</p>
-                {trade.note && <p className="break-words text-muted-foreground">备注：{trade.note}</p>}
-                <div className="flex flex-wrap justify-end gap-2">
+                <p className="text-xs text-muted-foreground tabular-nums">股数 {formatShares(trade.shares)} · 单支成本 {formatMoney(trade.unitPrice)}</p>
+                {trade.note && <p className="break-words text-xs text-muted-foreground">备注：{trade.note}</p>}
+                <div className="flex flex-wrap justify-end gap-2 border-t pt-2.5">
                   <Button variant="outline" className="min-h-11" onClick={() => editTrade(trade, true)}><PencilIcon />编辑</Button>
-                  <Button variant="ghost" className="min-h-11" onClick={() => deleteTrade(trade)}><Trash2Icon />删除</Button>
+                  <Button variant="ghost" className="min-h-11 text-muted-foreground hover:text-destructive" onClick={() => deleteTrade(trade)}><Trash2Icon />删除</Button>
                 </div>
               </li>
             ))}

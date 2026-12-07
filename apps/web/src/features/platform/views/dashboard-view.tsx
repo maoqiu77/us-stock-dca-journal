@@ -1,7 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { ActivityIcon, Trash2Icon } from "lucide-react";
+import {
+  ActivityIcon,
+  BotIcon,
+  GlobeIcon,
+  PlusCircleIcon,
+  Trash2Icon,
+} from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -38,16 +44,19 @@ import {
   type ValuationObservation,
 } from "@/features/platform/trading-data";
 import { useTradingData } from "@/features/platform/trading-data-context";
+import type { PlatformView } from "@/features/platform/types";
 
 export function DashboardView({
   marketRefreshKey = 0,
+  onNavigate,
 }: {
   marketRefreshKey?: number;
+  onNavigate?: (view: PlatformView) => void;
 }) {
   const [positionFilter, setPositionFilter] = useState("all");
   const signalsQuery = useSignalsQuery();
   const signals = signalsQuery.data ?? [];
-  const { state, derivedPositions, removePosition } = useTradingData();
+  const { state, derivedPositions, removePosition, storageStatus } = useTradingData();
   const heldPositions = derivedPositions.filter((position) => position.shares > 0);
   const tickers = uniqueTickers([
     ...state.stockPool,
@@ -133,6 +142,22 @@ export function DashboardView({
     );
 
   const emptyMessage = positionFilter === "all" ? "暂无跟踪标的，请到交易记录录入交易或选择仅观察。" : positionFilter === "held" ? "暂无持仓，可到交易记录录入交易。" : "暂无仅观察标的。";
+  const showQuickStart = storageStatus !== "loading" && derivedPositions.length === 0;
+  const marketCoverage = partialCoverage(
+    valuation.marketValueCovered,
+    valuation.marketValueTotal,
+    "个持仓有可用报价"
+  );
+  const pnlCoverage = partialCoverage(
+    valuation.unrealizedCovered,
+    valuation.unrealizedTotal,
+    "个持仓同时有报价和成本"
+  );
+  const dayChangeCoverage = partialCoverage(
+    valuation.dayChangeCovered,
+    valuation.dayChangeTotal,
+    "个持仓有昨收基准"
+  );
 
   return (
     <div className="flex min-w-0 flex-col gap-5">
@@ -140,6 +165,41 @@ export function DashboardView({
         <h1 className="text-xl font-semibold tracking-tight">资产总览</h1>
         <p className="mt-1 text-sm text-muted-foreground">当前持仓表现与关注标的，一目了然。</p>
       </div>
+      {showQuickStart ? (
+        <Card className="border-primary/20 bg-primary/[0.02] shadow-xs">
+          <CardHeader className="gap-1">
+            <CardTitle className="text-base">开始记录你的持仓</CardTitle>
+            <CardDescription>
+              还没有持仓或观察标的。先录入第一笔交易或导入券商截图，总览会自动汇总盈亏与技术指标。
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-wrap gap-2.5">
+            <Button
+              className="min-h-11 sm:min-h-9"
+              onClick={() => onNavigate?.("data")}
+            >
+              <PlusCircleIcon data-icon="inline-start" />
+              交易记录 / 截图导入
+            </Button>
+            <Button
+              variant="outline"
+              className="min-h-11 sm:min-h-9"
+              onClick={() => onNavigate?.("ai-settings")}
+            >
+              <BotIcon data-icon="inline-start" />
+              AI 模型配置
+            </Button>
+            <Button
+              variant="outline"
+              className="min-h-11 sm:min-h-9"
+              onClick={() => onNavigate?.("market-board")}
+            >
+              <GlobeIcon data-icon="inline-start" />
+              多市场看板
+            </Button>
+          </CardContent>
+        </Card>
+      ) : null}
       {quotesQuery.isLoading ? (
         <Skeleton className="h-40 w-full" />
       ) : (
@@ -148,9 +208,9 @@ export function DashboardView({
           holdingPnl={valuation.unrealizedPnl}
           holdingPnlRatio={holdingPnlRatio}
           holdingDayChange={valuation.dayChange}
-          marketCoverage={`${valuation.marketValueCovered}/${valuation.marketValueTotal} 个持仓有可用报价`}
-          pnlCoverage={`${valuation.unrealizedCovered}/${valuation.unrealizedTotal} 个持仓同时有报价和成本`}
-          dayChangeCoverage={`${valuation.dayChangeCovered}/${valuation.dayChangeTotal} 个持仓有昨收基准`}
+          marketCoverage={marketCoverage}
+          pnlCoverage={pnlCoverage}
+          dayChangeCoverage={dayChangeCoverage}
         />
       )}
       <Card className="gap-0 pb-0 shadow-xs ring-border">
@@ -284,6 +344,13 @@ export function DashboardView({
       </Card>
     </div>
   );
+}
+
+function partialCoverage(covered: number, total: number, suffix: string) {
+  if (total <= 0 || covered >= total) {
+    return undefined;
+  }
+  return `${covered}/${total} ${suffix}`;
 }
 
 function maLine(signal?: SignalRow) {

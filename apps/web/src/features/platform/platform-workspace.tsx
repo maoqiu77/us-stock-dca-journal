@@ -155,13 +155,18 @@ export function PlatformWorkspace() {
           <TradingSaveStatus />
           <UserRecordsPanel activeView={activeView} />
           {activeView === "overview" ? (
-            <DashboardView marketRefreshKey={marketRefreshKey} />
+            <DashboardView
+              marketRefreshKey={marketRefreshKey}
+              onNavigate={changeActiveView}
+            />
           ) : null}
           {activeView === "market-board" ? (
             <MarketBoardView marketRefreshKey={marketRefreshKey} />
           ) : null}
           {activeView === "quant" ? <QuantAnalysisView /> : null}
-          {activeView === "ai" ? <AiAdviceView /> : null}
+          {activeView === "ai" ? (
+            <AiAdviceView onNavigate={changeActiveView} />
+          ) : null}
           {activeView === "data" ? <DataManagementView /> : null}
           {activeView === "ai-settings" ? <AiModelSettingsView /> : null}
         </AppShell>

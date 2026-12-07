@@ -195,7 +195,7 @@ export const EmbeddedJournalComposer = React.forwardRef<EmbeddedJournalHandle, P
     <div className="flex flex-wrap items-center gap-2">
       <Select value={draft.engine ?? (agent.data?.enabled ? "agent" : "llm")} disabled={busy || active}
         onValueChange={(value) => update({ engine: value as "llm" | "agent" })}>
-        <SelectTrigger aria-label="分析方式" className="w-40"><SelectValue>{(draft.engine ?? (agent.data?.enabled ? "agent" : "llm")) === "agent" ? "自主研究" : "快速分析"}</SelectValue></SelectTrigger>
+        <SelectTrigger aria-label="分析方式" className="w-40 data-[size=default]:h-11 md:data-[size=default]:h-8"><SelectValue>{(draft.engine ?? (agent.data?.enabled ? "agent" : "llm")) === "agent" ? "自主研究" : "快速分析"}</SelectValue></SelectTrigger>
         <SelectContent><SelectItem value="llm">快速分析</SelectItem><SelectItem value="agent" disabled={!agent.data?.enabled}>自主研究{agent.data?.enabled ? "" : "（未启用）"}</SelectItem></SelectContent>
       </Select>
       {draft.instrument_key ? <span className="min-w-0 break-words text-xs">{capability.data?.instrument.name ?? draft.instrument_key}</span> : null}
@@ -205,7 +205,7 @@ export const EmbeddedJournalComposer = React.forwardRef<EmbeddedJournalHandle, P
       ? "自主研究：按问题查行情、阅读新闻原文，遇到疑点继续追查。"
       : "快速分析：根据本轮已取得的资料一次作答，适合快速解读和追问。"}</p>
     {!session ? <div className="flex flex-wrap gap-2">
-      {["检查我的持仓，先告诉我最需要处理什么", "分析英伟达，结合近期新闻判断是否适合买入", "比较 SPY 和 QQQ，现在更适合关注哪个"].map((question) => <Button key={question} size="sm" variant="outline" className="h-auto whitespace-normal text-left" disabled={busy} onClick={() => update({ question })}>{question}</Button>)}
+      {["检查我的持仓，先告诉我最需要处理什么", "分析英伟达，结合近期新闻判断是否适合买入", "比较 SPY 和 QQQ，现在更适合关注哪个"].map((question) => <Button key={question} size="sm" variant="outline" className="h-auto min-h-10 whitespace-normal py-2 text-left md:min-h-8 md:py-1.5" disabled={busy} onClick={() => update({ question })}>{question}</Button>)}
     </div> : null}
     <Textarea aria-label="AI 对话问题" value={draft.question} disabled={busy || active} maxLength={4000}
       onKeyDown={(event) => {
@@ -216,9 +216,9 @@ export const EmbeddedJournalComposer = React.forwardRef<EmbeddedJournalHandle, P
       onChange={(event) => update({ question: event.target.value })} placeholder="例如：这只股票还能买吗？结合我的持仓，下一步该怎么做？" />
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="text-xs text-muted-foreground" role="status">{busy ? "正在核对资料并分析…" : active ? "正在自主研究，可在上方查看进度" : "自动结合持仓、相关手记与市场资料 · ⌘ / Ctrl + Enter 发送"}</span>
-      <Button title="发送问题" aria-label="发送问题" disabled={!draft.question.trim() || busy || active || Boolean(pendingSnapshot) || awaitingConfirmation} onClick={() => void submit(draft.question)}><ArrowUpIcon />{busy || active ? "核对中" : "预览发送范围"}</Button>
+      <Button className="min-h-11 sm:min-h-9" title="发送问题" aria-label="发送问题" disabled={!draft.question.trim() || busy || active || Boolean(pendingSnapshot) || awaitingConfirmation} onClick={() => void submit(draft.question)}><ArrowUpIcon />{busy || active ? "核对中" : "预览发送范围"}</Button>
     </div>
-    {awaitingConfirmation && preview ? <div className="grid gap-2 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm"><p className="font-medium">请确认本轮发送范围</p><p>将发送 {preview.facts.length} 项市场事实和 {Object.keys(preview.private_context ?? {}).length} 类{IS_CLOUD_MODE ? "个人资料" : "本地资料"}；排除项与未取得资料已在快照中标明。确认后才会调用模型。</p><div className="flex gap-2"><Button size="sm" onClick={() => void confirmPreview()}>确认发送</Button><Button size="sm" variant="outline" onClick={() => { setAwaitingConfirmation(false); setPreview(null); }}>取消</Button></div></div> : null}
+    {awaitingConfirmation && preview ? <div className="grid gap-2 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm"><p className="font-medium">请确认本轮发送范围</p><p>将发送 {preview.facts.length} 项市场事实和 {Object.keys(preview.private_context ?? {}).length} 类{IS_CLOUD_MODE ? "个人资料" : "本地资料"}；排除项与未取得资料已在快照中标明。确认后才会调用模型。</p><div className="flex gap-2"><Button size="sm" className="min-h-11 sm:min-h-8" onClick={() => void confirmPreview()}>确认发送</Button><Button size="sm" variant="outline" className="min-h-11 sm:min-h-8" onClick={() => { setAwaitingConfirmation(false); setPreview(null); }}>取消</Button></div></div> : null}
     {pendingSnapshot ? <Button variant="outline" disabled={busy} onClick={() => void recover()}><RotateCcwIcon />查询原记录</Button> : null}
     {error ? <p role="alert" className="break-words text-sm text-destructive">{error}</p> : null}
     {!error && session?.turns.at(-1)?.status === "failed" && !session.turns.at(-1)?.run ? <p role="status" className="break-words text-sm text-destructive">{errors[session.turns.at(-1)!.error_code] ?? "本轮未能完成，问题与快照已保留。"}</p> : null}
@@ -230,8 +230,8 @@ export const EmbeddedJournalComposer = React.forwardRef<EmbeddedJournalHandle, P
       </div></details> : null}
     <details open className="border-t pt-3"><summary className="cursor-pointer text-sm font-medium">投资手记</summary><div className="grid gap-2 py-3">
       <Textarea aria-label="投资手记" value={note} onChange={(event) => setNote(event.target.value)} placeholder="记录今天的观察" maxLength={12000} />
-      <div className="flex flex-wrap gap-2"><Button size="sm" disabled={!note.trim() || busy} onClick={() => void saveNote()}>{noteId ? "保存修改" : "保存手记"}</Button>
-        {noteId ? <Button size="sm" variant="outline" onClick={() => { setNoteId(undefined); setNote(""); }}>取消编辑</Button> : null}</div>
+      <div className="flex flex-wrap gap-2"><Button size="sm" className="min-h-11 sm:min-h-8" disabled={!note.trim() || busy} onClick={() => void saveNote()}>{noteId ? "保存修改" : "保存手记"}</Button>
+        {noteId ? <Button size="sm" variant="outline" className="min-h-11 sm:min-h-8" onClick={() => { setNoteId(undefined); setNote(""); }}>取消编辑</Button> : null}</div>
       {(options.data?.notes ?? []).slice(0, 10).map((item) => <div className="flex min-w-0 items-center gap-1" key={item.id}>
         <Button size="sm" variant="ghost" className="min-w-0 flex-1 justify-start truncate" onClick={() => void editNote(item.id)}>{item.label}</Button>
         <Button size="icon-sm" variant="ghost" title="删除手记" aria-label="删除手记" onClick={() => setDeleteId(item.id)}><Trash2Icon /></Button>

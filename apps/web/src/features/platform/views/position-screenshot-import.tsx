@@ -62,6 +62,12 @@ type ScrollMetrics = {
 type PreviewItem = { name: string; url: string };
 type BatchRecognitionResult = PositionRecognitionResult & { mixed: boolean };
 
+const SCREENSHOT_MODE_LABELS: Record<"auto" | "portfolio" | "trades", string> = {
+  auto: "自动判断截图类型",
+  trades: "今日交易记录截图",
+  portfolio: "持仓截图（建立校准检查点）",
+};
+
 function ScreenshotPreview({ items }: { items: PreviewItem[] }) {
   return (
     <div className="relative rounded-md border bg-muted/20">
@@ -339,14 +345,16 @@ export function PositionScreenshotImport() {
               : "选择券商截图"}
           </Button>
           <Select value={mode} onValueChange={(value) => setMode(value as typeof mode)}>
-            <SelectTrigger aria-label="截图类型"><SelectValue placeholder="自动判断截图类型" /></SelectTrigger>
+            <SelectTrigger aria-label="截图类型" className="w-full text-base data-[size=default]:h-11 md:text-sm md:data-[size=default]:h-9">
+              <SelectValue>{SCREENSHOT_MODE_LABELS[mode]}</SelectValue>
+            </SelectTrigger>
             <SelectContent><SelectItem value="auto">自动判断截图类型</SelectItem><SelectItem value="trades">今日交易记录截图</SelectItem><SelectItem value="portfolio">持仓截图（建立校准检查点）</SelectItem></SelectContent>
           </Select>
           <Alert><AlertTriangleIcon /><AlertTitle>持仓截图写入校准检查点</AlertTitle><AlertDescription>截图只建立带来源、观察时间和账本版本的持仓检查点，不会生成买入/卖出流水或已实现盈亏。识别到的遗漏不会自动卖出。</AlertDescription></Alert>
-          <details>
-            <summary>旧记录迁移预览（只读）：{migrationPreview.pending.length} 条待核验，自动转换 0 条</summary>
+          <details className="text-xs text-muted-foreground">
+            <summary className="cursor-pointer font-medium text-foreground/80">旧记录迁移预览（只读）：{migrationPreview.pending.length} 条待核验，自动转换 0 条</summary>
             <p className="py-2 text-sm text-muted-foreground">{migrationPreview.warning} {IS_CLOUD_MODE ? "迁移前请先导出个人数据备份。" : "迁移前请先下载完整备份。"}本次不删除或重算历史。</p>
-            <Button size="sm" variant="outline" onClick={() => {
+            <Button size="sm" variant="outline" className="min-h-11 sm:min-h-8" onClick={() => {
               const url = URL.createObjectURL(new Blob([JSON.stringify(migrationPreview, null, 2)], { type: "application/json" }));
               const link = document.createElement("a"); link.href = url; link.download = "旧账本迁移预览-只读.json"; link.click();
               setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -412,16 +420,16 @@ export function PositionScreenshotImport() {
               <Card key={row.id} size="sm" className={tradeConflicts.has(row.id) ? "ring-destructive" : undefined}>
                 <CardHeader><CardTitle>交易 {index + 1}</CardTitle></CardHeader>
                 <CardContent className="grid gap-3">
-                  <label className="grid gap-1">日期<Input type="date" value={row.date} onChange={(event) => updateTradeRow(row.id, { date: event.target.value })} /></label>
-                  <label className="grid gap-1">标的<Input value={row.ticker} onChange={(event) => updateTradeRow(row.id, { ticker: event.target.value.toUpperCase() })} /></label>
+                  <label className="grid gap-1 text-sm">日期<Input className="h-11 text-base md:h-9 md:text-sm" type="date" value={row.date} onChange={(event) => updateTradeRow(row.id, { date: event.target.value })} /></label>
+                  <label className="grid gap-1 text-sm">标的<Input className="h-11 text-base uppercase md:h-9 md:text-sm" value={row.ticker} onChange={(event) => updateTradeRow(row.id, { ticker: event.target.value.toUpperCase() })} /></label>
                   <Select value={row.action} onValueChange={(value) => { if (value === "买入" || value === "卖出") updateTradeRow(row.id, { action: value }); }}>
-                    <SelectTrigger aria-label="交易动作"><SelectValue /></SelectTrigger>
+                    <SelectTrigger aria-label="交易动作" className="w-full text-base data-[size=default]:h-11 md:text-sm md:data-[size=default]:h-9"><SelectValue>{row.action}</SelectValue></SelectTrigger>
                     <SelectContent><SelectItem value="买入">买入</SelectItem><SelectItem value="卖出">卖出</SelectItem></SelectContent>
                   </Select>
                   {([ ["amount", "交易金额"], ["unitPrice", "单支成本"], ["shares", "股数"] ] as const).map(([key, label]) => (
-                    <label key={key} className="grid gap-1">{label}<Input type="number" inputMode="decimal" min="0" step="any" value={row[key] || ""} onChange={(event) => updateTradeRow(row.id, { [key]: Number(event.target.value) })} /></label>
+                    <label key={key} className="grid gap-1 text-sm">{label}<Input className="h-11 text-base md:h-9 md:text-sm" type="number" inputMode="decimal" min="0" step="any" value={row[key] || ""} onChange={(event) => updateTradeRow(row.id, { [key]: Number(event.target.value) })} /></label>
                   ))}
-                  <label className="grid gap-1">备注<Input value={row.note} onChange={(event) => updateTradeRow(row.id, { note: event.target.value })} /></label>
+                  <label className="grid gap-1 text-sm">备注<Input className="h-11 text-base md:h-9 md:text-sm" value={row.note} onChange={(event) => updateTradeRow(row.id, { note: event.target.value })} /></label>
                   {row.sourceText && <p className="break-all text-xs text-muted-foreground">原文：{row.sourceText}</p>}
                   {tradeConflicts.has(row.id) && <p className="text-xs text-destructive">{tradeConflicts.get(row.id)}</p>}
                   <Button variant="ghost" className="min-h-11 justify-self-end" onClick={() => setTradeRows((current) => current.filter((item) => item.id !== row.id))}>移除此行</Button>
@@ -431,13 +439,13 @@ export function PositionScreenshotImport() {
               <Card key={row.id} size="sm">
                 <CardHeader><CardTitle>持仓 {index + 1}</CardTitle><CardDescription>置信度 {Math.round(row.confidence * 100)}% · {heldTickers.has(normalizeTicker(row.ticker)) ? "已有持仓，仅核对" : "仅预览，未写入"}</CardDescription></CardHeader>
                 <CardContent className="grid gap-3">
-                  <label className="grid gap-1">证券代码<Input value={row.ticker} onChange={(event) => updateRow(row.id, { ticker: event.target.value.toUpperCase() })} /></label>
+                  <label className="grid gap-1 text-sm">证券代码<Input className="h-11 text-base uppercase md:h-9 md:text-sm" value={row.ticker} onChange={(event) => updateRow(row.id, { ticker: event.target.value.toUpperCase() })} /></label>
                   <Select value={row.assetType} onValueChange={(value) => { if (value === "ETF" || value === "STOCK") updateRow(row.id, { assetType: value }); }}>
-                    <SelectTrigger aria-label="资产类型"><SelectValue /></SelectTrigger>
+                    <SelectTrigger aria-label="资产类型" className="w-full text-base data-[size=default]:h-11 md:text-sm md:data-[size=default]:h-9"><SelectValue>{row.assetType === "ETF" ? "ETF" : "股票"}</SelectValue></SelectTrigger>
                     <SelectContent><SelectItem value="STOCK">股票</SelectItem><SelectItem value="ETF">ETF</SelectItem></SelectContent>
                   </Select>
-                  <label className="grid gap-1">持有数量<Input type="number" inputMode="decimal" min="0" step="any" value={row.shares || ""} onChange={(event) => updateRow(row.id, { shares: Number(event.target.value) })} /></label>
-                  <label className="grid gap-1">平均成本<Input type="number" inputMode="decimal" min="0" step="any" value={row.averageCost ?? ""} onChange={(event) => updateRow(row.id, { averageCost: Number(event.target.value) || null })} /></label>
+                  <label className="grid gap-1 text-sm">持有数量<Input className="h-11 text-base md:h-9 md:text-sm" type="number" inputMode="decimal" min="0" step="any" value={row.shares || ""} onChange={(event) => updateRow(row.id, { shares: Number(event.target.value) })} /></label>
+                  <label className="grid gap-1 text-sm">平均成本<Input className="h-11 text-base md:h-9 md:text-sm" type="number" inputMode="decimal" min="0" step="any" value={row.averageCost ?? ""} onChange={(event) => updateRow(row.id, { averageCost: Number(event.target.value) || null })} /></label>
                   <Button variant="ghost" className="min-h-11 justify-self-end" onClick={() => setRows((current) => current.filter((item) => item.id !== row.id))}>移除此行</Button>
                 </CardContent>
               </Card>
@@ -446,7 +454,7 @@ export function PositionScreenshotImport() {
           {detectedMode === "trades" ? <div className="hidden min-w-0 overflow-hidden rounded-md border md:block"><Table containerRef={tableViewportRef} containerClassName="[scrollbar-width:none] [&::-webkit-scrollbar]:hidden" containerId="screenshot-import-table" aria-label="识别到的交易记录"><TableHeader><TableRow><TableHead>日期</TableHead><TableHead>标的</TableHead><TableHead>动作</TableHead><TableHead>交易金额</TableHead><TableHead>单支成本</TableHead><TableHead>股数</TableHead><TableHead>备注 / 校验</TableHead><TableHead className="w-10"><span className="sr-only">操作</span></TableHead></TableRow></TableHeader><TableBody>{tradeRows.map((row) => <TableRow key={row.id} className={tradeConflicts.has(row.id) ? "bg-destructive/5" : undefined}>
             <TableCell className="min-w-36"><Input aria-label="交易日期" type="date" value={row.date} onChange={(event) => updateTradeRow(row.id, { date: event.target.value })} /></TableCell>
             <TableCell className="min-w-28"><Input aria-label="交易标的" value={row.ticker} onChange={(event) => updateTradeRow(row.id, { ticker: event.target.value.toUpperCase() })} /></TableCell>
-            <TableCell className="min-w-24"><Select value={row.action} onValueChange={(value) => updateTradeRow(row.id, { action: value as "买入" | "卖出" })}><SelectTrigger aria-label="交易动作" className={row.action === "买入" ? "border-trade-buy/30 bg-trade-buy/10 text-trade-buy" : "border-trade-sell/30 bg-trade-sell/10 text-trade-sell"}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="买入">买入</SelectItem><SelectItem value="卖出">卖出</SelectItem></SelectContent></Select></TableCell>
+            <TableCell className="min-w-24"><Select value={row.action} onValueChange={(value) => updateTradeRow(row.id, { action: value as "买入" | "卖出" })}><SelectTrigger aria-label="交易动作" className={row.action === "买入" ? "border-trade-buy/30 bg-trade-buy/10 text-trade-buy" : "border-trade-sell/30 bg-trade-sell/10 text-trade-sell"}><SelectValue>{row.action}</SelectValue></SelectTrigger><SelectContent><SelectItem value="买入">买入</SelectItem><SelectItem value="卖出">卖出</SelectItem></SelectContent></Select></TableCell>
             <TableCell className="min-w-32"><Input aria-label="交易金额" type="number" min="0" step="any" value={row.amount || ""} onChange={(event) => updateTradeRow(row.id, { amount: Number(event.target.value) })} /></TableCell>
             <TableCell className="min-w-32"><Input aria-label="单支成本" type="number" min="0" step="any" value={row.unitPrice || ""} onChange={(event) => updateTradeRow(row.id, { unitPrice: Number(event.target.value) })} /></TableCell>
             <TableCell className="min-w-32"><Input aria-label="股数" type="number" min="0" step="any" value={row.shares || ""} onChange={(event) => updateTradeRow(row.id, { shares: Number(event.target.value) })} /></TableCell>
@@ -482,7 +490,7 @@ export function PositionScreenshotImport() {
                           value={row.assetType}
                           onValueChange={(value) => updateRow(row.id, { assetType: value as "ETF" | "STOCK" })}
                         >
-                          <SelectTrigger aria-label="资产类型"><SelectValue /></SelectTrigger>
+                          <SelectTrigger aria-label="资产类型"><SelectValue>{row.assetType === "ETF" ? "ETF" : "股票"}</SelectValue></SelectTrigger>
                           <SelectContent><SelectItem value="STOCK">股票</SelectItem><SelectItem value="ETF">ETF</SelectItem></SelectContent>
                         </Select>
                       </TableCell>
@@ -534,8 +542,9 @@ export function PositionScreenshotImport() {
             <FieldDescription>截图不能证明历史成交日期。交易请逐条核实日期；持仓只记录观察时点，不初始化或覆盖账户。</FieldDescription>
           </Field>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setOpen(false)}>取消</Button>
+            <Button variant="outline" className="min-h-11 sm:min-h-9" onClick={() => setOpen(false)}>取消</Button>
             <Button
+              className="min-h-11 sm:min-h-9"
               disabled={(detectedMode === "trades" && (!tradeRows.length || Boolean(tradeConflicts.size))) || (detectedMode !== "trades" && (!validRows.length || !checkpointRevision))}
               onClick={() => {
                 if (detectedMode === "trades") {

@@ -2,12 +2,15 @@
 
 import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { BotIcon, CalendarDaysIcon, ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
+import { BotIcon, CalendarDaysIcon, ChevronLeftIcon, ChevronRightIcon, KeyRoundIcon } from "lucide-react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useAiAdviceCalendarQuery, useAiSettingsQuery } from "@/features/platform/queries";
+import type { PlatformView } from "@/features/platform/types";
+import { IS_CLOUD_MODE } from "@/lib/app-mode";
 import { EmbeddedJournalComposer } from "@/features/ai-journal/embedded-composer";
 import { JournalRunPanel } from "@/features/ai-journal/run-panel";
 import { errors, fetchJournalCalendar, fetchJournalNote, fetchJournalSession, fetchNoteVersions,
@@ -16,7 +19,11 @@ import { beijingDay, calendarCells, shiftMonth } from "@/features/ai-journal/cal
 import { runIsActive } from "@/features/ai-journal/state";
 import { SaveJudgmentButton } from "@/features/ai-journal/user-records-panel";
 
-export function AiAdviceView() {
+export function AiAdviceView({
+  onNavigate,
+}: {
+  onNavigate?: (view: PlatformView) => void;
+}) {
   const queryClient = useQueryClient();
   const today = beijingDay();
   const [selectedDate, setSelectedDate] = React.useState(() => readDateParam(today));
@@ -112,8 +119,8 @@ export function AiAdviceView() {
         <CardDescription>聊一只股票、检查持仓，或了解新闻对交易的影响。每次分析自动保存在分析日历。</CardDescription>
       </CardHeader>
       <CardContent className="grid min-w-0 gap-4">
-        <div className="flex max-h-[60vh] min-h-60 flex-col gap-4 overflow-y-auto rounded-lg bg-muted/20 p-3" aria-label="投资助手对话" aria-live="polite">
-          {!session ? <div className="m-auto max-w-lg py-8 text-center">
+        <div className="flex flex-col gap-4 rounded-lg bg-muted/20 p-3 xl:max-h-[60vh] xl:min-h-60 xl:overflow-y-auto" aria-label="投资助手对话" aria-live="polite">
+          {!session ? <div className="m-auto max-w-lg py-5 text-center xl:py-8">
             <p className="text-lg font-medium">今天想研究什么？</p>
             <p className="mt-2 text-sm leading-relaxed text-muted-foreground">直接输入股票名称或代码，也可以问“我的持仓应该怎么调整”。我会先查资料，再用容易理解的话说明判断和下一步。</p>
           </div> : session.turns.map((turn) => <div key={turn.id} id={`turn-${turn.id}`} className="grid min-w-0 gap-3">
@@ -131,31 +138,52 @@ export function AiAdviceView() {
           </div>)}
           <div ref={end} />
         </div>
+        {!ready && !settings.isLoading ? (
+          <Alert className="border-primary/20 bg-primary/[0.02]">
+            <KeyRoundIcon className="text-primary" />
+            <AlertTitle>尚未配置 AI 模型</AlertTitle>
+            <AlertDescription className="flex flex-col gap-3 pt-1 sm:flex-row sm:items-center sm:justify-between">
+              <span>
+                {IS_CLOUD_MODE
+                  ? "先添加自己的 AI 渠道并测试连通即可开始对话；投资手记无需模型也能直接保存。"
+                  : "在「AI 模型配置」连接模型后即可开始对话，投资手记可以直接保存。"}
+              </span>
+              {onNavigate ? (
+                <Button
+                  variant="outline"
+                  className="min-h-11 shrink-0 sm:min-h-9"
+                  onClick={() => onNavigate("ai-settings")}
+                >
+                  前往 AI 模型配置
+                </Button>
+              ) : null}
+            </AlertDescription>
+          </Alert>
+        ) : null}
         <EmbeddedJournalComposer prefillKey={prefillKey} journalDate={selectedDate} session={session} onSessionChange={acceptSession} onBusyChange={setSending} />
-        {!ready && !settings.isLoading ? <p className="text-sm text-muted-foreground">在「AI 模型配置」连接模型后即可开始对话，投资手记可以直接保存。</p> : null}
       </CardContent>
     </Card>
-    <Card className="min-w-0">
+    <Card className="min-w-0 xl:sticky xl:top-20">
       <CardHeader><CardTitle className="flex items-center gap-2"><CalendarDaysIcon className="size-4" />AI 分析日历</CardTitle><CardDescription>回看研究、继续对话和查阅手记</CardDescription></CardHeader>
       <CardContent className="grid gap-4">
         <div className="flex items-center justify-between gap-2">
-          <Button variant="ghost" size="icon-sm" aria-label="上个月" onClick={() => setMonth(shiftMonth(month, -1))}><ChevronLeftIcon /></Button>
+          <Button variant="ghost" size="icon-sm" className="max-md:size-11" aria-label="上个月" onClick={() => setMonth(shiftMonth(month, -1))}><ChevronLeftIcon /></Button>
           <span className="text-sm font-medium">{month.replace("-", " 年 ")} 月</span>
-          <Button variant="ghost" size="icon-sm" aria-label="下个月" onClick={() => setMonth(shiftMonth(month, 1))}><ChevronRightIcon /></Button>
+          <Button variant="ghost" size="icon-sm" className="max-md:size-11" aria-label="下个月" onClick={() => setMonth(shiftMonth(month, 1))}><ChevronRightIcon /></Button>
         </div>
         <div className="grid grid-cols-7 gap-1">
           {["一", "二", "三", "四", "五", "六", "日"].map((day) => <span key={day} className="py-1 text-center text-xs text-muted-foreground">{day}</span>)}
-          {calendarCells(month).map((day, index) => day ? <Button key={day} size="sm" variant={day === selectedDate ? "secondary" : "ghost"} className="relative h-9 min-w-0 px-0 tabular-nums" disabled={active}
+          {calendarCells(month).map((day, index) => day ? <Button key={day} size="sm" variant={day === selectedDate ? "secondary" : "ghost"} className="relative h-10 min-w-0 px-0 tabular-nums md:h-9" disabled={active}
             aria-pressed={day === selectedDate} aria-label={`${day}${savedDates.has(day) ? "，已有记录" : "，无记录"}`} onClick={() => chooseDay(day)}>
             {Number(day.slice(-2))}{savedDates.has(day) ? <span className="absolute bottom-1 size-1 rounded-full bg-primary" /> : null}
           </Button> : <span key={`empty-${index}`} />)}
         </div>
-        <Button variant="outline" size="sm" disabled={active} onClick={() => { setMonth(today.slice(0, 7)); chooseDay(today); }}>回到今天</Button>
+        <Button variant="outline" size="sm" className="min-h-11 md:min-h-8" disabled={active} onClick={() => { setMonth(today.slice(0, 7)); chooseDay(today); }}>回到今天</Button>
         <div className="grid gap-2 border-t pt-3">
           <p className="text-xs font-medium text-muted-foreground">{selectedDate} · {entries.length} 条记录</p>
           {calendar.isLoading ? <p className="text-sm text-muted-foreground">正在读取记录…</p> : null}
-          {calendar.isError ? <Button variant="outline" onClick={() => void calendar.refetch()}>日历读取失败，点击重试</Button> : null}
-          {entries.map((entry) => entry.kind === "legacy" ? null : <Button key={`${entry.kind}-${entry.id}`} variant="ghost" className="h-auto min-w-0 justify-start py-2 text-left" disabled={active || Boolean(loadingId) || (entry.kind !== "note" && !entry.session_id)} onClick={() => void openEntry(entry)}>
+          {calendar.isError ? <Button variant="outline" className="min-h-11 md:min-h-9" onClick={() => void calendar.refetch()}>日历读取失败，点击重试</Button> : null}
+          {entries.map((entry) => entry.kind === "legacy" ? null : <Button key={`${entry.kind}-${entry.id}`} variant="ghost" className="h-auto min-h-11 min-w-0 justify-start py-2 text-left md:min-h-9" disabled={active || Boolean(loadingId) || (entry.kind !== "note" && !entry.session_id)} onClick={() => void openEntry(entry)}>
             <span className="grid min-w-0 gap-1"><span className="truncate">{entry.title}</span><span className="text-xs font-normal text-muted-foreground">{loadingId === entry.id ? "读取中…" : entry.kind === "note" ? "投资手记" : statusLabel(entry.status)}</span></span>
           </Button>)}
           {!entries.length && !calendar.isLoading ? <p className="text-sm text-muted-foreground">这一天还没有记录，可以直接开始新对话。</p> : null}

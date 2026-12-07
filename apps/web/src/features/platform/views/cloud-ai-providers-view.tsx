@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -62,11 +62,41 @@ export function CloudAiProvidersView() {
   return <div className="grid gap-3">
     <Alert><AlertDescription>密钥在云端加密保存，只显示掩码。渠道必须使用公网 HTTPS。发起 AI 请求时，所选渠道会收到本次请求需要的数据。</AlertDescription></Alert>
     <Card>
-      <CardHeader><CardTitle>AI 渠道</CardTitle><CardAction><Button disabled={!channels.data || busy} onClick={() => setEditor("new")}>新增渠道</Button></CardAction></CardHeader>
+      <CardHeader>
+        <CardTitle>AI 渠道</CardTitle>
+        <CardDescription>绑定你自己的 API Key，支持 OpenAI 兼容、Anthropic 与 Gemini 协议</CardDescription>
+        <CardAction><Button className="min-h-11 md:min-h-8" disabled={!channels.data || busy} onClick={() => setEditor("new")}>新增渠道</Button></CardAction>
+      </CardHeader>
       <CardContent className="grid gap-3">
-        {channels.isError && <Button variant="outline" onClick={() => void channels.refetch()}>渠道加载失败，重试</Button>}
+        {channels.isError && <Button variant="outline" className="min-h-11 md:min-h-9" onClick={() => void channels.refetch()}>渠道加载失败，重试</Button>}
         {channels.isPending && <p role="status">正在加载渠道…</p>}
-        {channels.data && items.length === 0 && <p className="text-sm text-muted-foreground">添加渠道后即可配置 AI 对话与图片识别。</p>}
+        {channels.data && items.length === 0 && (
+          <div className="grid gap-3 rounded-lg border bg-muted/20 p-4">
+            <div className="grid gap-1">
+              <p className="text-sm font-medium">3 步完成自带模型（BYOK）配置</p>
+              <p className="text-xs text-muted-foreground">添加至少一个渠道后，AI 日历、持仓截图识别与云端量化分析即可立即使用。</p>
+            </div>
+            <ol className="grid gap-2 text-sm text-muted-foreground">
+              <li className="flex items-start gap-2.5">
+                <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">1</span>
+                <span><strong className="font-medium text-foreground">选择服务商预设并填入密钥</strong>：支持 DeepSeek、Kimi、GLM、通义千问、OpenAI、Claude、Gemini 或自定义中转地址。</span>
+              </li>
+              <li className="flex items-start gap-2.5">
+                <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">2</span>
+                <span><strong className="font-medium text-foreground">测试连接并保存</strong>：先验证地址与模型可用性；如需识别券商持仓截图，请勾选「图片识别」。</span>
+              </li>
+              <li className="flex items-start gap-2.5">
+                <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">3</span>
+                <span><strong className="font-medium text-foreground">默认自动路由</strong>：保存后无需额外配置即可开始使用；需要时再按场景分别指定不同模型。</span>
+              </li>
+            </ol>
+            <div>
+              <Button className="min-h-11 w-full sm:w-fit md:min-h-9" disabled={busy} onClick={() => setEditor("new")}>
+                立即添加第一个 AI 渠道
+              </Button>
+            </div>
+          </div>
+        )}
         {items.map((channel) => <div key={channel.id} className="grid gap-3 rounded-lg border p-3">
           <div className="grid gap-1">
             <p className="font-medium">{channel.display_name} <Badge variant="secondary">{channel.is_active ? "已启用" : "已停用"}</Badge></p>
@@ -75,31 +105,49 @@ export function CloudAiProvidersView() {
             <div className="flex flex-wrap gap-1">{capabilities.filter((key) => channel.capabilities[key]).map((key) => <Badge key={key} variant="outline">{capabilityLabels[key]}</Badge>)}</div>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" disabled={busy || !channel.api_key_mask} onClick={() => void perform(async () => {
+            <Button variant="outline" className="min-h-11 md:min-h-8" disabled={busy || !channel.api_key_mask} onClick={() => void perform(async () => {
               const result = await testCloudAiProvider({ provider_id: channel.id });
               return { ok: result.ok, message: `${channel.display_name} · ${result.message}（${result.latency_ms} ms）` };
             })}>测试连接</Button>
-            <Button variant="outline" disabled={busy} onClick={() => setEditor(channel)}>编辑</Button>
-            <Button variant="ghost" disabled={busy} onClick={() => setDeleting(channel)}>删除</Button>
+            <Button variant="outline" className="min-h-11 md:min-h-8" disabled={busy} onClick={() => setEditor(channel)}>编辑</Button>
+            <Button variant="ghost" className="min-h-11 md:min-h-8" disabled={busy} onClick={() => setDeleting(channel)}>删除</Button>
           </div>
         </div>)}
         {status && <Feedback status={status} />}
       </CardContent>
     </Card>
     <Card>
-      <CardHeader><CardTitle>场景路由</CardTitle></CardHeader>
+      <CardHeader>
+        <CardTitle>场景路由</CardTitle>
+        <CardDescription>
+          {items.length > 0
+            ? "自动选择会使用可用渠道，截图仅使用支持图片的渠道。量化任务会使用所选渠道在云端后台运行。"
+            : "添加首个 AI 渠道后，将在此解锁各业务场景的独立渠道与模型分配。"}
+        </CardDescription>
+      </CardHeader>
       <CardContent className="grid gap-3">
-        <p className="text-sm text-muted-foreground">自动选择会使用可用渠道，截图仅使用支持图片的渠道。量化任务会使用所选渠道在云端后台运行。</p>
-        {routing.isError && <Button variant="outline" onClick={() => void routing.refetch()}>路由加载失败，重试</Button>}
-        {selectedRouting && slots.map(({ id, label }) => {
+        {routing.isError && <Button variant="outline" className="min-h-11 md:min-h-9" onClick={() => void routing.refetch()}>路由加载失败，重试</Button>}
+        {items.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            当前尚无已配置渠道，系统会在你添加渠道后默认启用自动选择。
+          </p>
+        ) : null}
+        {items.length > 0 && selectedRouting && slots.map(({ id, label }) => {
           const providerField = `${id}_provider_id` as const;
           const modelField = `${id}_model` as const;
+          const selectedProviderId = selectedRouting[providerField];
+          const selectedProvider = selectedProviderId
+            ? items.find((item) => item.id === selectedProviderId)
+            : undefined;
+          const selectedLabel = selectedProvider?.display_name ?? "自动选择";
           return <Field key={id}>
             <FieldLabel htmlFor={`channel-${id}`}>{label}</FieldLabel>
-            <Select value={selectedRouting[providerField] ?? "automatic"} disabled={busy} onValueChange={(value) => {
+            <Select value={selectedProviderId ?? "automatic"} disabled={busy} onValueChange={(value) => {
               setRoutingDraft({ ...selectedRouting, [providerField]: value === "automatic" ? null : value, [modelField]: null });
             }}>
-              <SelectTrigger id={`channel-${id}`}><SelectValue /></SelectTrigger>
+              <SelectTrigger id={`channel-${id}`} className="w-full text-base data-[size=default]:h-11 md:text-sm md:data-[size=default]:h-9">
+                <SelectValue>{selectedLabel}</SelectValue>
+              </SelectTrigger>
               <SelectContent>
                 <SelectItem value="automatic">自动选择</SelectItem>
                 {items.filter((item) => item.is_active && item.api_key_mask && (id !== "vision" || item.capabilities.vision)).map((item) =>
@@ -107,16 +155,18 @@ export function CloudAiProvidersView() {
                 )}
               </SelectContent>
             </Select>
-            {selectedRouting[providerField] && <Input aria-label={`${label}模型覆盖`} autoComplete="off" maxLength={128}
+            {selectedProviderId && <Input aria-label={`${label}模型覆盖`} className="h-11 text-base md:h-9 md:text-sm" autoComplete="off" maxLength={128}
               placeholder="模型覆盖（可选）" value={selectedRouting[modelField] ?? ""} disabled={busy}
               onChange={(event) => setRoutingDraft({ ...selectedRouting, [modelField]: event.target.value || null })} />}
           </Field>;
         })}
-        <Button disabled={!routingDraft || busy} onClick={() => void perform(async () => {
-          if (routingDraft) await saveCloudAiRouting(routingDraft);
-          await refresh();
-          return { ok: true, message: "场景路由已保存。" };
-        })}>保存路由</Button>
+        {items.length > 0 && (
+          <Button className="min-h-11 md:min-h-9" disabled={!routingDraft || busy} onClick={() => void perform(async () => {
+            if (routingDraft) await saveCloudAiRouting(routingDraft);
+            await refresh();
+            return { ok: true, message: "场景路由已保存。" };
+          })}>保存路由</Button>
+        )}
       </CardContent>
     </Card>
     {editor && <ChannelEditor channel={editor === "new" ? undefined : editor} presets={channels.data?.presets ?? []}
@@ -124,8 +174,8 @@ export function CloudAiProvidersView() {
     <Dialog open={Boolean(deleting)} onOpenChange={(open) => { if (!open && !busy) setDeleting(null); }}>
       <DialogContent>
         <DialogHeader><DialogTitle>删除 {deleting?.display_name}？</DialogTitle><DialogDescription>这会删除渠道密钥，并清除相关场景绑定。</DialogDescription></DialogHeader>
-        <DialogFooter><Button variant="outline" disabled={busy} onClick={() => setDeleting(null)}>取消</Button>
-          <Button variant="destructive" disabled={busy} onClick={() => void perform(async () => {
+        <DialogFooter><Button variant="outline" className="min-h-11 md:min-h-9" disabled={busy} onClick={() => setDeleting(null)}>取消</Button>
+          <Button variant="destructive" className="min-h-11 md:min-h-9" disabled={busy} onClick={() => void perform(async () => {
             if (deleting) await deleteCloudAiProvider(deleting.id);
             setDeleting(null);
             await refresh();
@@ -179,6 +229,9 @@ function ChannelEditor({ channel, presets, close, saved }: {
     } catch (error) { setStatus(errorStatus(error)); } finally { setBusy(false); }
   }
 
+  const presetLabel = preset?.display_name ?? (config.preset_vendor === "custom" ? "第三方 API（自定义）" : config.preset_vendor);
+  const formatLabel = formats[config.api_format] ?? config.api_format;
+
   return <Dialog open onOpenChange={(open) => { if (!open && !busy) close(); }}>
     <DialogContent className="max-h-[90dvh] overflow-y-auto max-sm:top-auto max-sm:bottom-0 max-sm:translate-y-0 max-sm:max-w-full max-sm:rounded-b-none max-sm:max-h-[92dvh] max-sm:pb-[calc(1rem+env(safe-area-inset-bottom))]">
       <DialogHeader><DialogTitle>{channel ? "编辑渠道" : "新增渠道"}</DialogTitle><DialogDescription>更改地址或协议时，请重新填写密钥。</DialogDescription></DialogHeader>
@@ -190,37 +243,38 @@ function ChannelEditor({ channel, presets, close, saved }: {
             const fields = { preset_vendor: item.preset_vendor, display_name: item.display_name, base_url: item.base_url,
               api_format: item.api_format, default_model: item.default_model, capabilities: item.capabilities };
             patch(fields); setModels(item.available_models.join(", ")); setCredential("");
-          }}><SelectTrigger id="channel-preset"><SelectValue /></SelectTrigger>
+          }}><SelectTrigger id="channel-preset" className="w-full text-base data-[size=default]:h-11 md:text-sm md:data-[size=default]:h-9"><SelectValue>{presetLabel}</SelectValue></SelectTrigger>
             <SelectContent>{presets.map((item) => <SelectItem key={item.preset_vendor} value={item.preset_vendor}>{item.display_name}</SelectItem>)}</SelectContent>
           </Select>
         </Field>
-        <Field><FieldLabel htmlFor="channel-name">渠道名称</FieldLabel><Input id="channel-name" value={config.display_name}
+        <Field><FieldLabel htmlFor="channel-name">渠道名称</FieldLabel><Input id="channel-name" className="h-11 text-base md:h-9 md:text-sm" value={config.display_name}
           maxLength={100} onChange={(event) => patch({ display_name: event.target.value })} /></Field>
         <Field><FieldLabel htmlFor="channel-format">接口协议</FieldLabel>
           <Select value={config.api_format} disabled={busy} onValueChange={(value) => { if (value) { patch({ api_format: value as CloudApiFormat }); setCredential(""); } }}>
-            <SelectTrigger id="channel-format"><SelectValue /></SelectTrigger><SelectContent>{Object.entries(formats).map(([id, label]) => <SelectItem key={id} value={id}>{label}</SelectItem>)}</SelectContent>
+            <SelectTrigger id="channel-format" className="w-full text-base data-[size=default]:h-11 md:text-sm md:data-[size=default]:h-9"><SelectValue>{formatLabel}</SelectValue></SelectTrigger>
+            <SelectContent>{Object.entries(formats).map(([id, label]) => <SelectItem key={id} value={id}>{label}</SelectItem>)}</SelectContent>
           </Select>
         </Field>
-        <Field><FieldLabel htmlFor="channel-address">Base URL</FieldLabel><Input id="channel-address" value={config.base_url}
+        <Field><FieldLabel htmlFor="channel-address">Base URL</FieldLabel><Input id="channel-address" className="h-11 text-base md:h-9 md:text-sm" value={config.base_url}
           autoComplete="off" placeholder="https://api.example.com/v1" maxLength={512} onChange={(event) => { patch({ base_url: event.target.value }); setCredential(""); }} /></Field>
-        <Field><FieldLabel htmlFor="channel-credential">API Key</FieldLabel><Input id="channel-credential" type="password" autoComplete="new-password"
+        <Field><FieldLabel htmlFor="channel-credential">API Key</FieldLabel><Input id="channel-credential" className="h-11 text-base md:h-9 md:text-sm" type="password" autoComplete="new-password"
           value={credential} placeholder={channel?.api_key_mask ? `${channel.api_key_mask} · 留空保留` : "填写 API Key"}
           onChange={(event) => { setCredential(event.target.value); setStatus(undefined); }} />
           {preset?.key_url && <a className="text-xs text-primary underline" href={preset.key_url} target="_blank" rel="noreferrer">获取密钥</a>}
         </Field>
-        <Field><FieldLabel htmlFor="channel-model">默认模型</FieldLabel><Input id="channel-model" value={config.default_model}
+        <Field><FieldLabel htmlFor="channel-model">默认模型</FieldLabel><Input id="channel-model" className="h-11 text-base md:h-9 md:text-sm" value={config.default_model}
           maxLength={128} onChange={(event) => patch({ default_model: event.target.value })} /></Field>
-        <Field><FieldLabel htmlFor="channel-models">常用模型（逗号分隔）</FieldLabel><Input id="channel-models" value={models} onChange={(event) => setModels(event.target.value)} /></Field>
-        <Field><FieldLabel htmlFor="channel-limit">单渠道并发</FieldLabel><Input id="channel-limit" type="number" min={1} max={20}
+        <Field><FieldLabel htmlFor="channel-models">常用模型（逗号分隔）</FieldLabel><Input id="channel-models" className="h-11 text-base md:h-9 md:text-sm" value={models} onChange={(event) => setModels(event.target.value)} /></Field>
+        <Field><FieldLabel htmlFor="channel-limit">单渠道并发</FieldLabel><Input id="channel-limit" className="h-11 text-base md:h-9 md:text-sm" type="number" inputMode="numeric" min={1} max={20}
           value={config.max_concurrency || ""} onChange={(event) => patch({ max_concurrency: Number(event.target.value) })} /></Field>
-        {capabilities.map((key) => <Field key={key} orientation="horizontal"><Switch id={`channel-${key}`} checked={config.capabilities[key]}
+        {capabilities.map((key) => <Field key={key} orientation="horizontal" className="min-h-10 items-center"><Switch id={`channel-${key}`} checked={config.capabilities[key]}
           onCheckedChange={(checked) => patch({ capabilities: { ...config.capabilities, [key]: checked } })} /><FieldLabel htmlFor={`channel-${key}`}>{capabilityLabels[key]}</FieldLabel></Field>)}
-        <Field orientation="horizontal"><Switch id="channel-enabled" checked={config.is_active} onCheckedChange={(checked) => patch({ is_active: checked })} />
+        <Field orientation="horizontal" className="min-h-10 items-center"><Switch id="channel-enabled" checked={config.is_active} onCheckedChange={(checked) => patch({ is_active: checked })} />
           <FieldLabel htmlFor="channel-enabled">启用渠道</FieldLabel></Field>
       </fieldset>
       {status && <Feedback status={status} />}
-      <DialogFooter><Button variant="outline" disabled={busy || !ready} onClick={() => void submit(true)}>测试连接</Button>
-        <Button disabled={busy || !ready} onClick={() => void submit(false)}>保存渠道</Button></DialogFooter>
+      <DialogFooter><Button variant="outline" className="min-h-11 md:min-h-9" disabled={busy || !ready} onClick={() => void submit(true)}>测试连接</Button>
+        <Button className="min-h-11 md:min-h-9" disabled={busy || !ready} onClick={() => void submit(false)}>保存渠道</Button></DialogFooter>
     </DialogContent>
   </Dialog>;
 }

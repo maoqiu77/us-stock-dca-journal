@@ -74,3 +74,15 @@ test("login redesign preserves both app modes, auth entry points and mobile cont
   assert.equal((login.match(/text-base md:text-sm/g) ?? []).length, 2);
   assert.match(login, /<ComplianceNotice compact/);
 });
+
+test("AI calendar and trade ledger preserve Phase 3B mobile safeguards", () => {
+  const aiView = read("./views/ai-advice-view.tsx");
+  assert.match(aiView, /前往 AI 模型配置/);
+  assert.match(aiView, /onNavigate\("ai-settings"\)/);
+  assert.match(aiView, /xl:max-h-\[60vh\]/);
+  assert.doesNotMatch(aiView, /className="[^"]*flex max-h-\[60vh\]/);
+
+  const ledgerView = read("./views/data-management-view.tsx");
+  assert.doesNotMatch(ledgerView, /<SelectValue\s*\/>/);
+  assert.ok((ledgerView.match(/h-11 text-base/g) ?? []).length >= 6);
+});

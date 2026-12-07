@@ -13,3 +13,14 @@ test("cloud configuration uses authorized requests and displays only masked stor
   assert.doesNotMatch(view, /channel\??\.api_key\b|localStorage|sessionStorage/);
   assert.match(view, /api_key: credential\.trim\(\) \|\| undefined/);
 });
+
+test("cloud BYOK view renders localized select labels, empty-state onboarding and iOS-safe inputs", () => {
+  assert.doesNotMatch(view, /<SelectValue\s*\/>/);
+  assert.match(view, /<SelectValue>\{selectedLabel\}<\/SelectValue>/);
+  assert.match(view, /<SelectValue>\{presetLabel\}<\/SelectValue>/);
+  assert.match(view, /<SelectValue>\{formatLabel\}<\/SelectValue>/);
+  assert.match(view, /3 步完成自带模型（BYOK）配置/);
+  assert.match(view, /items\.length > 0 && selectedRouting && slots\.map/);
+  assert.ok((view.match(/text-base md:h-9 md:text-sm/g) ?? []).length >= 7);
+  assert.ok((view.match(/data-\[size=default\]:h-11/g) ?? []).length >= 3);
+});

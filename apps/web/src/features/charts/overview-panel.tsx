@@ -41,7 +41,7 @@ export function OverviewPanel({
           label="持仓浮动盈亏"
           value={formatMoney(holdingPnl)}
           ratio={formatRatio(holdingPnlRatio)}
-          detail={pnlCoverage ?? "仅对同时有报价和成本的持仓计算"}
+          detail={pnlCoverage}
           valueClassName={getChangeClass(holdingPnl)}
           badgeClassName={getChangeBadgeClass(holdingPnl)}
           icon={<WalletIcon className="size-4" />}
@@ -50,7 +50,7 @@ export function OverviewPanel({
           label="今日变动"
           value={formatMoney(holdingDayChange)}
           ratio={formatRatio(dayReturn)}
-          detail={dayChangeCoverage ?? "需要当前价和昨收；不代表完整账户日盈亏"}
+          detail={dayChangeCoverage}
           valueClassName={getChangeClass(holdingDayChange)}
           badgeClassName={getChangeBadgeClass(holdingDayChange)}
           icon={<ActivityIcon className="size-4" />}
@@ -73,7 +73,7 @@ function OverviewMetric({
   label: string;
   value: string;
   ratio: string;
-  detail: string;
+  detail?: string;
   valueClassName?: string;
   badgeClassName?: string;
   icon: React.ReactNode;
@@ -89,7 +89,7 @@ function OverviewMetric({
           <div className={cn("break-all text-2xl font-semibold tracking-tight tabular-nums sm:text-3xl lg:text-4xl", valueClassName)}>{value}</div>
           <span className={cn("rounded-md bg-muted px-2 py-1 text-sm font-semibold tabular-nums", badgeClassName)}>{ratio}</span>
         </div>
-        <p className="text-[13px] text-muted-foreground">{detail}</p>
+        {detail ? <p className="text-[13px] text-muted-foreground">{detail}</p> : null}
       </CardContent>
     </Card>
   );

@@ -35,3 +35,13 @@ test("dashboard only keeps the requested asset metrics and status fields", () =>
   assert.doesNotMatch(dashboardSource, /账户总览|数据状态|工作流/);
   assert.doesNotMatch(dashboardSource, /currentWeight|目标仓位/);
 });
+
+test("dashboard provides empty-state onboarding and hides redundant coverage copy", () => {
+  assert.match(dashboardSource, /开始记录你的持仓/);
+  assert.match(dashboardSource, /onNavigate\?\.\("data"\)/);
+  assert.match(dashboardSource, /onNavigate\?\.\("ai-settings"\)/);
+  assert.match(dashboardSource, /onNavigate\?\.\("market-board"\)/);
+  assert.match(dashboardSource, /function partialCoverage\(/);
+  assert.match(dashboardSource, /if \(total <= 0 \|\| covered >= total\)/);
+  assert.match(overviewSource, /\{detail \? <p/);
+});
