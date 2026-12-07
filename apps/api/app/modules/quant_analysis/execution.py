@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
+from math import isfinite
 from typing import Any
 
 from fastapi import HTTPException
@@ -12,7 +15,9 @@ from app.modules.ai_settings import (
     call_openai_compatible_completion,
     load_ai_settings,
 )
-from app.modules.quant_analysis.engine import build_stage_plan, parse_structured_response
+from app.modules.quant_analysis.engine import (
+    ANALYSIS_PIPELINE_VERSION, build_stage_plan, coerce_optional_float, parse_structured_response,
+)
 from app.modules.quant_analysis.queue import clear_cancel_flag, has_cancel_flag
 from app.modules.quant_analysis.sources import collect_analysis_sources, evidence_for_ai
 from app.modules.quant_analysis.store import (
@@ -165,154 +170,136 @@ def execute_analysis_run(
             for key, step in existing_steps.items()
             if step["status"] == "completed" and isinstance(step.get("output"), dict)
         }
-        has_existing_analyst_report = any(
-            key.startswith("analyst:") for key in previous_outputs
-        )
+        price_structure = _price_structure_summary(evidence)
+        has_real_price = _has_real_price(evidence)
+        parallel_analysts = any(step.get("inputSummary", {}).get("parallelAnalysts") is True for step in existing_steps.values())
 
-        for step in plan:
-            current = check_lease()
-            if not cloud_mode and current["status"] == "cancel_requested":
-                return finish_canceled()
+        def prepare(step: dict[str, Any], context: dict[str, Any], data_sources: list, *, parallel: bool = False) -> dict[str, Any]:
+            return {
+                "step_key": str(step["stepKey"]), "sequence": int(step["sequence"]), "role": str(step["role"]),
+                "model": model_for_role(role=str(step["role"]), simple_model=simple_model, complex_model=complex_model),
+                "input_summary": {**_input_summary(run, step, context), **({"parallelAnalysts": True} if parallel else {})},
+                "data_sources": data_sources, "started_at": utc_timestamp(),
+            }
 
-            step_key = str(step["stepKey"])
-            step_model = model_for_role(
-                role=str(step["role"]),
-                simple_model=simple_model,
-                complex_model=complex_model,
-            )
-            existing = existing_steps.get(step_key)
-            if existing and existing["status"] in TERMINAL_STEP_STATUSES:
-                _update_progress(run_id, plan, write_run=write_run)
-                continue
-
-            if step_key.startswith("analyst:"):
-                analyst = step_key.split(":", 1)[1]
-                source_result = source_results.get(
-                    analyst,
-                    {
-                        "analyst": analyst,
-                        "status": "unavailable",
-                        "reason": "数据源未返回结果。",
-                        "sources": [],
-                    },
-                )
-                if analyst not in evidence:
-                    source_status = str(source_result.get("status") or "unavailable")
-                    write_step(
-                        step_key=step_key,
-                        sequence=int(step["sequence"]),
-                        role=str(step["role"]),
-                        status=source_status
-                        if source_status in {"disabled", "sample", "unavailable"}
-                        else "unavailable",
-                        output={
-                            "availability": source_status,
-                            "reason": source_result.get("reason")
-                            or source_result.get("error", ""),
-                            "samplePreview": source_result.get("samplePreview"),
-                        },
-                        data_sources=list(source_result.get("sources") or []),
-                        completed_at=utc_timestamp(),
-                    )
-                    _update_progress(run_id, plan, write_run=write_run)
-                    continue
-                context = {
-                    "instrument": _instrument_context(run),
-                    "publicEvidence": evidence[analyst],
-                }
-                data_sources = list(source_result.get("sources") or [])
-            else:
-                if not evidence and not has_existing_analyst_report:
-                    return write_run(
-                        clear_lease=True,
-                        status="failed",
-                        current_stage="data-quality",
-                        error_code="insufficient_data",
-                        error_message="所选分析师均未取得真实公开数据，已停止 AI 决策链。",
-                    )
-                context = {
-                    "instrument": _instrument_context(run),
-                    "publicEvidence": evidence,
-                    "completedResearch": previous_outputs,
-                }
-                data_sources = []
-
-            step_started = utc_timestamp()
-            started_clock = time.monotonic()
-            write_run(current_stage=step_key)
-            write_step(
-                step_key=step_key,
-                sequence=int(step["sequence"]),
-                role=str(step["role"]),
-                status="running",
-                model=step_model,
-                input_summary=_input_summary(run, step, context),
-                data_sources=data_sources,
-                started_at=step_started,
-            )
+        def analyze(fields, context, runtime=None):
+            clock = time.monotonic()
             usage = {"tokens_in": 0, "tokens_out": 0, "calls": 0}
             try:
                 output = _call_structured_ai_with_usage(
-                    provider=settings.get("provider", "custom"),
-                    protocol=settings.get("protocol", "auto"),
-                    role=str(step["role"]),
-                    context=context,
-                    base_url=base_url,
-                    model=step_model,
-                    api_key=api_key,
-                    usage=usage,
+                    provider=settings.get("provider", "custom"), protocol=settings.get("protocol", "auto"),
+                    role=fields["role"], context=context, base_url=base_url, model=fields["model"],
+                    api_key=api_key, usage=usage, cloud_runtime=runtime,
                 )
-            except (OpenAICompatibleRequestError, ValueError, json.JSONDecodeError, HTTPException) as exc:
-                pending_calls = usage["calls"]
-                detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
-                error_code = "ai_not_configured" if isinstance(exc, HTTPException) else "external_call_failed"
-                duration_ms = round((time.monotonic() - started_clock) * 1000)
-                write_step(
-                    increment_actual_calls=usage["calls"],
-                    step_key=step_key,
-                    sequence=int(step["sequence"]),
-                    role=str(step["role"]),
-                    status="failed",
-                    model=step_model,
-                    input_summary=_input_summary(run, step, context),
-                    data_sources=data_sources,
-                    error_message=str(detail),
-                    tokens_in=usage["tokens_in"],
-                    tokens_out=usage["tokens_out"],
-                    started_at=step_started,
-                    completed_at=utc_timestamp(),
-                    duration_ms=duration_ms,
-                )
-                pending_calls = 0
-                return write_run(
-                    clear_lease=True,
-                    status="interrupted",
-                    current_stage=step_key,
-                    error_code=error_code,
-                    error_message=f"{ROLE_LABELS.get(str(step['role']), step['role'])}调用失败：{detail}",
-                )
+            except (OpenAICompatibleRequestError, ValueError, HTTPException) as exc:
+                output = None
+                error = ("ai_not_configured", str(exc.detail)) if isinstance(exc, HTTPException) else ("external_call_failed", str(exc))
+            else:
+                error = None
+            return output, error, usage, round((time.monotonic() - clock) * 1000)
 
-            pending_calls = usage["calls"]
-            output = _normalize_stage_output(str(step["role"]), output)
-            previous_outputs[step_key] = output
-            write_step(
-                increment_actual_calls=usage["calls"],
-                step_key=step_key,
-                sequence=int(step["sequence"]),
-                role=str(step["role"]),
-                status="completed",
-                model=step_model,
-                input_summary=_input_summary(run, step, context),
-                output=output,
-                data_sources=data_sources,
-                tokens_in=usage["tokens_in"],
-                tokens_out=usage["tokens_out"],
-                started_at=step_started,
-                completed_at=utc_timestamp(),
-                duration_ms=round((time.monotonic() - started_clock) * 1000),
-            )
-            pending_calls = 0
-            _update_progress(run_id, plan, write_run=write_run)
+        def commit_batch(fields_list, results):
+            nonlocal pending_calls
+            pending_calls = sum(result[2]["calls"] for result in results)
+            first_error = None
+            for fields, (output, error, usage, duration_ms) in zip(fields_list, results, strict=True):
+                if not cloud_mode and check_lease()["status"] == "cancel_requested":
+                    raise RunCanceledError(run_id)
+                if output is not None:
+                    output = _normalize_stage_output(fields["role"], output, has_real_price=has_real_price)
+                write_step(
+                    **fields, increment_actual_calls=usage["calls"], status="failed" if error else "completed",
+                    output=output, error_message=error[1] if error else "", tokens_in=usage["tokens_in"],
+                    tokens_out=usage["tokens_out"], completed_at=utc_timestamp(), duration_ms=duration_ms,
+                )
+                pending_calls -= usage["calls"]
+                if output is not None:
+                    previous_outputs[fields["step_key"]] = output
+                if error and first_error is None:
+                    first_error = (fields, error)
+                _update_progress(run_id, plan, write_run=write_run)
+            if first_error is None:
+                return None
+            fields, (code, detail) = first_error
+            return write_run(clear_lease=True, status="interrupted", current_stage=fields["step_key"],
+                             error_code=code, error_message=f"{ROLE_LABELS.get(fields['role'], fields['role'])}调用失败：{detail}")
+
+        def ensure_active():
+            current = check_lease()
+            if not cloud_mode and current["status"] == "cancel_requested":
+                raise RunCanceledError(run_id)
+
+        runnable = []
+        downstream = []
+        for step in plan:
+            key = str(step["stepKey"])
+            if not key.startswith("analyst:"):
+                downstream.append(step)
+                continue
+            ensure_active()
+            if key in existing_steps and existing_steps[key]["status"] in TERMINAL_STEP_STATUSES:
+                continue
+            analyst = key.split(":", 1)[1]
+            source = source_results.get(analyst) or {"status": "unavailable", "reason": "数据源未返回结果。"}
+            data_sources = list(source.get("sources") or [])
+            if analyst in evidence:
+                runnable.append((step, {"instrument": _instrument_context(run), "publicEvidence": evidence[analyst]}, data_sources))
+            else:
+                status = str(source.get("status") or "unavailable")
+                write_step(step_key=key, sequence=int(step["sequence"]), role=str(step["role"]),
+                           status=status if status in {"disabled", "sample", "unavailable"} else "unavailable",
+                           output={"availability": status, "reason": source.get("reason") or source.get("error", ""),
+                                   "samplePreview": source.get("samplePreview")}, data_sources=data_sources, completed_at=utc_timestamp())
+                _update_progress(run_id, plan, write_run=write_run)
+
+        runtime = None
+        wave_size = min(3, max(1, len(runnable)))
+        if cloud_mode and len(runnable) > 1:
+            from app.modules.cloud_byok.runtime import resolve_scenario_runtime
+            try:
+                runtime = resolve_scenario_runtime("quant_fast")
+            except HTTPException as exc:
+                return write_run(clear_lease=True, status="interrupted", error_code="ai_not_configured", error_message=str(exc.detail))
+            wave_size = max(1, min(wave_size, int(runtime.max_concurrency)))
+        for offset in range(0, len(runnable), wave_size):
+            ensure_active()
+            wave = runnable[offset : offset + wave_size]
+            parallel = len(wave) > 1
+            parallel_analysts |= parallel
+            fields_list = [prepare(*item, parallel=parallel) for item in wave]
+            write_run(current_stage="analysts:parallel" if parallel else fields_list[0]["step_key"])
+            for fields in fields_list:
+                write_step(**fields, status="running")
+            if parallel:
+                with ThreadPoolExecutor(max_workers=len(wave)) as executor:
+                    futures = [executor.submit(copy_context().run, analyze, fields, item[1], runtime)
+                               for fields, item in zip(fields_list, wave, strict=True)]
+                    results = [future.result() for future in futures]
+            else:
+                results = [analyze(fields_list[0], wave[0][1], runtime)]
+            failed = commit_batch(fields_list, results)
+            if failed is not None:
+                return failed
+
+        for step in downstream:
+            ensure_active()
+            key = str(step["stepKey"])
+            if key in existing_steps and existing_steps[key]["status"] in TERMINAL_STEP_STATUSES:
+                continue
+            if not evidence and not any(item.startswith("analyst:") for item in previous_outputs):
+                return write_run(clear_lease=True, status="failed", current_stage="data-quality",
+                                 error_code="insufficient_data", error_message="所选分析师均未取得真实公开数据，已停止 AI 决策链。")
+            context = {"instrument": _instrument_context(run), "publicEvidence": evidence,
+                       "completedResearch": {item: previous_outputs[item] for item in sorted(previous_outputs)}}
+            role = str(step["role"])
+            if price_structure and (role in {"trader", "portfolio_manager"} or role.startswith("risk_")):
+                context["priceStructure"] = price_structure
+            fields = prepare(step, context, [])
+            write_run(current_stage=key)
+            write_step(**fields, status="running")
+            failed = commit_batch([fields], [analyze(fields, context)])
+            if failed is not None:
+                return failed
 
         final = previous_outputs.get("portfolio-manager")
         if not final:
@@ -322,14 +309,19 @@ def execute_analysis_run(
                 error_code="missing_final_result",
                 error_message="最终研究结论未生成。",
             )
-        if not _has_real_price(evidence):
-            final["targetPrice"] = None
+        final = _normalize_stage_output("portfolio_manager", final, has_real_price=has_real_price)
         final_result = {
             **final,
             "ticker": run["ticker"],
             "assetType": run["assetType"],
             "effectiveDate": run["effectiveDate"],
             "dataQuality": _data_quality(source_results),
+            "riskSnapshot": _risk_snapshot(evidence),
+            "provenance": {
+                "pipelineVersion": ANALYSIS_PIPELINE_VERSION, "mode": run["mode"], "analysts": list(run["analysts"]),
+                "debateRounds": 3 if run["mode"] == "deep" else 1, "simpleModel": simple_model,
+                "complexModel": complex_model, "parallelAnalysts": parallel_analysts,
+            },
         }
         result = write_run(
             clear_lease=True,
@@ -371,14 +363,18 @@ def call_structured_ai(
 def _call_structured_ai_with_usage(
     *, role: str, context: dict[str, Any], base_url: str, model: str, api_key: str,
     provider: str = "custom", protocol: str = "auto", usage: dict[str, int] | None = None,
+    cloud_runtime: Any = None,
 ) -> dict[str, Any]:
     complete = call_openai_compatible_completion
     if use_cloud_db():
-        from app.modules.cloud_byok.runtime import call_scenario_llm
+        from app.modules.cloud_byok.runtime import call_scenario_llm, complete_config
 
         scenario = "quant" if role in COMPLEX_ROLES else "quant_fast"
 
         def complete(**kwargs):
+            if cloud_runtime is not None:
+                return complete_config(cloud_runtime, messages=kwargs["messages"], response_format="json",
+                                       max_tokens=QUANT_AI_MAX_OUTPUT_TOKENS, timeout=kwargs.get("timeout", 120))
             return call_scenario_llm(
                 scenario,
                 messages=kwargs["messages"],
@@ -454,10 +450,12 @@ def _stage_messages(role: str, context: dict[str, Any]) -> list[dict[str, str]]:
 
 
 def _role_task(role: str) -> str:
+    if role == "analyst_technical":
+        return "结合 metrics、riskMetrics 与 relativeBenchmark 分析趋势、动量、波动、回撤、VaR、相对 SPY 的 Beta 与相关性，注明日期、窗口与样本限制。"
     if role == "analyst_fundamentals":
         return (
             "区分当前估值快照、最新季度报告和预测修订，优先使用 freshnessStatus 为 fresh 的证据；"
-            "对 aging 数据明确降权，不得把已排除或过期财务数据当作当前事实。"
+            "对 aging 数据明确降权，不得把已排除或过期财务数据当作当前事实。若引用 SEC EDGAR，注明 filedDate 和 form。"
         )
     if role == "analyst_news":
         return (
@@ -471,12 +469,12 @@ def _role_task(role: str) -> str:
     if role == "bear":
         return "基于已有研究提出空头论据；仅在已有多头论点时回应，否则只做开场陈述，不得虚构对手观点。"
     if role == "research_manager":
-        return "综合多空论据，给出五档研究评级和理由；证据矛盾或不足时选择持有，不得强行给出方向。"
+        return "不要仅因多空存在分歧就选择持有；若一方证据更扎实，按证据强度选择评级。仅当证据均衡或不足时选择持有，不得强行给出方向。"
     if role == "trader":
-        return "给出研究用途的方向、观察条件、风险条件和时间周期；缺少真实价格时不得给出精确价位。"
+        return "给出研究用途的方向、时间周期和推翻条件。只在 priceStructure 有依据时给出报价币种的绝对参考入场及止损价，不得用百分比或区间，否则填 null。"
     if role.startswith("risk_"):
-        return "从指定风险偏好复核交易方案，指出可接受条件、否决条件和调整建议。"
-    return "综合全部公开证据与风险复核，输出最终五档评级、置信度、核心证据、主要风险和时间周期；证据矛盾或不足时选择持有，不得强行给出方向。"
+        return "从指定风险偏好复核研究方案，结合可验证的回撤、VaR 与 Beta 提出风险路径和提前预警。"
+    return "综合公开证据和风险复核，给出五档研究评级、核心证据、风险、时间周期、推翻条件与数据缺口。证据均衡或不足时不得强行给出方向；没有真实价格依据时，所有参考价填 null。"
 
 
 def _role_schema(role: str) -> dict[str, str]:
@@ -488,6 +486,10 @@ def _role_schema(role: str) -> dict[str, str]:
             "evidence": "string[]",
             "risks": "string[]",
             "targetPrice": "number|null",
+            "entryPrice": "number|null",
+            "stopLoss": "number|null",
+            "invalidationTriggers": "string[]",
+            "missingDataCaveats": "string[]",
             "timeHorizon": "string",
         }
     if role in {"research_manager", "trader"}:
@@ -497,6 +499,8 @@ def _role_schema(role: str) -> dict[str, str]:
             "evidence": "string[]",
             "risks": "string[]",
             "timeHorizon": "string",
+            **({"entryPrice": "number|null", "stopLoss": "number|null", "positionSizing": "string",
+                "invalidationConditions": "string[]"} if role == "trader" else {}),
         }
     return {
         "summary": "string",
@@ -506,17 +510,24 @@ def _role_schema(role: str) -> dict[str, str]:
     }
 
 
-def _normalize_stage_output(role: str, output: dict[str, Any]) -> dict[str, Any]:
+def _normalize_stage_output(role: str, output: dict[str, Any], *, has_real_price: bool) -> dict[str, Any]:
     normalized = dict(output)
     if role in {"research_manager", "trader", "portfolio_manager"}:
         if normalized.get("rating") not in FINAL_RATINGS:
             normalized["rating"] = "持有"
+    for key in ("evidence", "risks", "invalidationTriggers", "invalidationConditions", "missingDataCaveats"):
+        items = normalized.get(key)
+        if key in normalized:
+            normalized[key] = [item.strip() for item in items if isinstance(item, str) and item.strip()] if isinstance(items, list) else []
+    if role in {"trader", "portfolio_manager"}:
+        for key in ("targetPrice", "entryPrice", "stopLoss"):
+            normalized[key] = coerce_optional_float(normalized.get(key)) if has_real_price else None
     if role == "portfolio_manager":
         try:
             normalized["confidence"] = max(
                 0, min(100, round(float(normalized.get("confidence", 0))))
             )
-        except (TypeError, ValueError):
+        except (OverflowError, TypeError, ValueError):
             normalized["confidence"] = 0
         for key in ("evidence", "risks"):
             if not isinstance(normalized.get(key), list):
@@ -580,10 +591,41 @@ def _has_real_price(evidence: dict[str, Any]) -> bool:
     recent_bars = technical.get("recentBars")
     if not isinstance(recent_bars, list) or not recent_bars:
         return False
-    try:
-        return float(recent_bars[-1].get("close")) > 0
-    except (AttributeError, TypeError, ValueError):
-        return False
+    last = recent_bars[-1]
+    return isinstance(last, dict) and coerce_optional_float(last.get("close")) is not None
+
+
+def _risk_snapshot(evidence: dict[str, Any]) -> dict[str, Any] | None:
+    technical = evidence.get("technical")
+    if not isinstance(technical, dict) or not isinstance(technical.get("riskMetrics"), dict):
+        return None
+    risk = technical["riskMetrics"]
+    benchmark = technical.get("relativeBenchmark") or {}
+    drawdown = risk.get("maxDrawdown") or {}
+    return {"asOf": technical.get("asOf"), "from": risk.get("from"), "returns": risk.get("returns"),
+            "volatilityPct": risk.get("volatilityPct"), "volatility20dPct": risk.get("volatility20dPct"),
+            "maxDrawdownPct": drawdown.get("depthPct"), "maxDrawdownRecovered": drawdown.get("recoveredDate"),
+            "var95_1dPct": risk.get("var95_1dPct"), "sharpe": risk.get("sharpe"),
+            "beta": benchmark.get("beta"), "correlation": benchmark.get("correlation"),
+            "notes": risk.get("notes") or []}
+
+
+def _price_structure_summary(evidence: dict[str, Any]) -> dict[str, Any]:
+    if not _has_real_price(evidence):
+        return {}
+    technical = evidence["technical"]
+    metrics = technical.get("metrics") or {}
+    result = {"asOf": technical.get("asOf"), "close": coerce_optional_float(technical["recentBars"][-1]["close"])}
+    for key in ("MA20", "MA60", "MA120", "MA200", "ATR14", "BollingerUpper", "BollingerLower",
+                "Drawdown20", "Drawdown60", "Drawdown252"):
+        value = metrics.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and isfinite(value):
+            result[key] = value
+    for key in ("volatilityPct", "var95_1dPct", "beta"):
+        value = (_risk_snapshot(evidence) or {}).get(key)
+        if value is not None:
+            result[key] = value
+    return result
 
 
 def _update_progress(run_id: str, plan: list[dict[str, Any]], *, write_run: Any = None) -> None:

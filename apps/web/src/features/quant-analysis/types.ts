@@ -51,6 +51,33 @@ export type QuantFinalResult = {
   evidence?: string[];
   risks?: string[];
   targetPrice?: number | null;
+  entryPrice?: number | null;
+  stopLoss?: number | null;
+  invalidationTriggers?: string[];
+  missingDataCaveats?: string[];
+  riskSnapshot?: {
+    asOf?: string | null;
+    from?: string | null;
+    returns?: number;
+    volatilityPct?: number | null;
+    volatility20dPct?: number | null;
+    maxDrawdownPct?: number | null;
+    maxDrawdownRecovered?: string | null;
+    var95_1dPct?: number | null;
+    sharpe?: number | null;
+    beta?: number | null;
+    correlation?: number | null;
+    notes?: string[];
+  } | null;
+  provenance?: {
+    pipelineVersion?: string;
+    mode?: string;
+    analysts?: string[];
+    debateRounds?: number;
+    simpleModel?: string;
+    complexModel?: string;
+    parallelAnalysts?: boolean;
+  };
   timeHorizon?: string;
   dataQuality?: {
     analystStatuses?: Record<string, string>;

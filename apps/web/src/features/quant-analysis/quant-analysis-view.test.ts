@@ -48,3 +48,20 @@ test("research settings card never asks the API to return a plaintext key", () =
   assert.match(source, /clearFredApiKey/);
   assert.doesNotMatch(source, /settings\.fredApiKey[^M]/);
 });
+
+test("quant report distinguishes computed risks, caveats and upstream sources", () => {
+  const source = readSource("./quant-analysis-view.tsx");
+  for (const label of ["量化风险画像", "推翻条件与提前预警", "analysts:parallel", "SEC EDGAR", "计算口径与限制"]) {
+    assert.ok(source.includes(label), label);
+  }
+});
+
+test("quant controls provide mobile-friendly card toggles and 44px touch targets", () => {
+  const source = readSource("./quant-analysis-view.tsx");
+  const topBar = readSource("../../components/layout/top-bar.tsx");
+  assert.match(source, /toggleAnalyst\(analyst\.id, !checked\)/);
+  assert.match(source, /id="quant-ticker"[\s\S]*?h-11 text-base uppercase md:h-10 md:text-sm/);
+  assert.match(source, /value="quick" className="min-h-11/);
+  assert.match(source, /className="min-h-11 md:min-h-10"/);
+  assert.match(topBar, /max-md:size-11[^>]*aria-label="刷新行情"/);
+});

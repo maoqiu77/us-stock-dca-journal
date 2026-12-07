@@ -53,6 +53,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { IS_CLOUD_MODE } from "@/lib/app-mode";
+import { cn } from "@/lib/utils";
 import { useQuotesQuery } from "@/features/charts/queries";
 import { useTradingData } from "@/features/platform/trading-data-context";
 import {
@@ -105,7 +106,7 @@ const ANALYSTS: Array<{
     id: "fundamentals",
     title: "基本面 / ETF 结构",
     description: "个股财务估值；ETF 费用、规模与基金结构",
-    sources: "Yahoo Finance / Nasdaq",
+    sources: "Yahoo Finance / Nasdaq / SEC EDGAR",
     scope: "当前快照 · 最新季报 45 天内优先",
     icon: Building2Icon,
   },
@@ -290,6 +291,13 @@ export function QuantAnalysisView() {
     onError: (error) => toast.error(error.message),
   });
 
+  const toggleAnalyst = (analystId: QuantAnalyst, nextChecked: boolean) => {
+    setAnalysts((current) =>
+      nextChecked
+        ? Array.from(new Set([...current, analystId]))
+        : current.filter((item) => item !== analystId)
+    );
+  };
   const submit = (input?: Partial<CreateQuantAnalysisRunInput>) => {
     createMutation.mutate({
       ticker: input?.ticker ?? ticker,
@@ -318,13 +326,13 @@ export function QuantAnalysisView() {
         <Badge variant="outline">研究辅助 · 不自动交易</Badge>
       </header>
 
-      <section className="grid gap-4 border-b bg-muted/20 px-3 py-4 lg:grid-cols-[minmax(0,1fr)_auto]">
+      <section className="grid min-w-0 gap-4 rounded-xl border bg-card p-4 shadow-xs lg:grid-cols-[minmax(0,1fr)_auto]">
         <FieldGroup className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Field>
             <FieldLabel htmlFor="quant-ticker">美股 / ETF 代码</FieldLabel>
             <Input
               id="quant-ticker"
-              className="uppercase"
+              className="h-11 text-base uppercase md:h-10 md:text-sm"
               maxLength={15}
               value={ticker}
               onChange={(event) => setTicker(event.target.value.toUpperCase())}
@@ -335,6 +343,7 @@ export function QuantAnalysisView() {
             <FieldLabel htmlFor="quant-date">分析日期</FieldLabel>
             <Input
               id="quant-date"
+              className="h-11 text-base md:h-10 md:text-sm"
               type="date"
               max={today}
               value={analysisDate}
@@ -357,12 +366,20 @@ export function QuantAnalysisView() {
               }}
               variant="outline"
               spacing={0}
+              className="w-full sm:w-fit"
             >
-              <ToggleGroupItem value="quick">快速 · 1 轮</ToggleGroupItem>
-              <ToggleGroupItem value="deep">深度 · 3 轮</ToggleGroupItem>
+              <ToggleGroupItem value="quick" className="min-h-11 flex-1 sm:flex-initial md:min-h-10">快速 · 1 轮</ToggleGroupItem>
+              <ToggleGroupItem value="deep" className="min-h-11 flex-1 sm:flex-initial md:min-h-10">深度 · 3 轮</ToggleGroupItem>
             </ToggleGroup>
           </Field>
-          <Field orientation="horizontal" className="self-end rounded-lg border p-3">
+          <Field
+            orientation="horizontal"
+            className="min-h-11 cursor-pointer items-center self-end rounded-lg border p-3 transition-colors hover:border-primary/40"
+            onClick={(event) => {
+              if ((event.target as HTMLElement).closest('[data-slot="switch"]')) return;
+              setReflectionEnabled((current) => !current);
+            }}
+          >
             <Switch
               checked={reflectionEnabled}
               onCheckedChange={setReflectionEnabled}
@@ -380,6 +397,7 @@ export function QuantAnalysisView() {
           </div>
           {IS_CLOUD_MODE && <p className="max-w-64 text-xs text-muted-foreground">会使用所选渠道的 API 额度。任务在云端运行，锁屏或关闭页面不会中断。</p>}
           <Button
+            className="min-h-11 md:min-h-10"
             onClick={() => submit()}
             disabled={
               createMutation.isPending || !ticker.trim() || !analysisDate || !analysts.length
@@ -428,7 +446,20 @@ export function QuantAnalysisView() {
               historical && ["fundamentals", "social"].includes(analyst.id);
             const checked = analysts.includes(analyst.id);
             return (
-              <Card key={analyst.id} size="sm" className={disabled ? "opacity-60" : ""}>
+              <Card
+                key={analyst.id}
+                size="sm"
+                className={cn(
+                  "transition-colors",
+                  disabled ? "opacity-60" : "cursor-pointer hover:border-primary/40",
+                  checked && !disabled ? "border-primary/50 bg-primary/[0.03]" : ""
+                )}
+                onClick={(event) => {
+                  if (disabled) return;
+                  if ((event.target as HTMLElement).closest('[data-slot="switch"]')) return;
+                  toggleAnalyst(analyst.id, !checked);
+                }}
+              >
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2">
                     <analyst.icon className="size-4" />
@@ -437,16 +468,12 @@ export function QuantAnalysisView() {
                   <CardDescription>{analyst.description}</CardDescription>
                   <CardAction>
                     <Switch
-                      size="sm"
                       checked={checked}
                       disabled={disabled}
                       aria-label={`选择${analyst.title}`}
+                      className="after:-inset-x-3 after:-inset-y-3"
                       onCheckedChange={(nextChecked) =>
-                        setAnalysts((current) =>
-                          nextChecked
-                            ? Array.from(new Set([...current, analyst.id]))
-                            : current.filter((item) => item !== analyst.id)
-                        )
+                        toggleAnalyst(analyst.id, nextChecked)
                       }
                     />
                   </CardAction>
@@ -511,7 +538,7 @@ export function QuantAnalysisView() {
                     <div key={run.id} className="relative">
                       <Button
                         variant={run.id === effectiveSelectedRunId ? "secondary" : "ghost"}
-                        className="h-auto w-full justify-between px-2 py-2 pr-11"
+                        className="h-auto min-h-11 w-full justify-between px-2.5 py-2 pr-12"
                         onClick={() => setSelectedRunId(run.id)}
                       >
                         <span>版本 {run.version} · {run.mode === "deep" ? "深度" : "快速"}</span>
@@ -520,7 +547,7 @@ export function QuantAnalysisView() {
                       <Button
                         variant="ghost"
                         size="icon-sm"
-                        className="absolute right-1 top-1 text-muted-foreground hover:text-destructive"
+                        className="absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-destructive max-md:size-10"
                         aria-label={`删除 ${run.ticker} ${run.effectiveDate} 版本 ${run.version}`}
                         title="删除历史记录"
                         disabled={deleteMutation.isPending}
@@ -597,25 +624,25 @@ function RunWorkspace({
         </div>
         <div className="flex flex-wrap gap-2">
           {active ? (
-            <Button variant="outline" size="sm" onClick={onCancel} disabled={actionPending}>
+            <Button variant="outline" size="sm" className="min-h-11 md:min-h-8" onClick={onCancel} disabled={actionPending}>
               <SquareIcon data-icon="inline-start" />
               取消
             </Button>
           ) : null}
           {run.status === "interrupted" ? (
-            <Button size="sm" onClick={onResume} disabled={actionPending}>
+            <Button size="sm" className="min-h-11 md:min-h-8" onClick={onResume} disabled={actionPending}>
               <RotateCcwIcon data-icon="inline-start" />
               继续
             </Button>
           ) : null}
           {run.status === "completed" ? (
-            <Button variant="outline" size="sm" onClick={onRegenerate} disabled={actionPending}>
+            <Button variant="outline" size="sm" className="min-h-11 md:min-h-8" onClick={onRegenerate} disabled={actionPending}>
               <RefreshCwIcon data-icon="inline-start" />
               重新生成
             </Button>
           ) : null}
           {run.reflectionEnabled && run.reflectionEligible && !run.reflection ? (
-            <Button size="sm" onClick={onReflect} disabled={actionPending}>
+            <Button size="sm" className="min-h-11 md:min-h-8" onClick={onReflect} disabled={actionPending}>
               <BrainCircuitIcon data-icon="inline-start" />
               生成反思
             </Button>
@@ -741,19 +768,56 @@ function FinalSummary({
         ) : null}
         <ResultList title="核心证据" items={result.evidence} />
         <ResultList title="主要风险" items={result.risks} />
-        <div>
-          <div className="text-xs text-muted-foreground">目标价</div>
-          <div className="mt-1 font-medium tabular-nums">
-            {typeof result.targetPrice === "number" ? result.targetPrice.toFixed(2) : "未提供"}
-          </div>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 md:col-span-2">
+          <ResearchMetric label="目标价" value={formatResearchNumber(result.targetPrice)} />
+          <ResearchMetric label="参考入场" value={formatResearchNumber(result.entryPrice)} />
+          <ResearchMetric label="止损参考" value={formatResearchNumber(result.stopLoss)} />
+          <ResearchMetric label="时间周期" value={result.timeHorizon || "未确定"} />
         </div>
-        <div>
-          <div className="text-xs text-muted-foreground">时间周期</div>
-          <div className="mt-1 font-medium">{result.timeHorizon || "未确定"}</div>
-        </div>
+        <RiskSnapshot snapshot={result.riskSnapshot} />
+        {result.invalidationTriggers?.length ? <ResultList title="推翻条件与提前预警" items={result.invalidationTriggers} /> : null}
+        {result.missingDataCaveats?.length ? (
+          <div className="min-w-0 rounded-lg bg-muted/40 p-3"><ResultList title="数据缺口说明" items={result.missingDataCaveats} /></div>
+        ) : null}
+        {result.provenance ? <p className="min-w-0 border-t pt-3 text-xs leading-relaxed break-words text-muted-foreground md:col-span-2">
+          研究内核 {result.provenance.pipelineVersion ?? "版本未记录"} · {result.provenance.debateRounds ?? "—"} 轮讨论
+          {result.provenance.parallelAnalysts ? " · 分批并行分析" : ""}
+        </p> : null}
       </CardContent>
     </Card>
   );
+}
+
+function formatResearchNumber(value: unknown, suffix = "") {
+  return typeof value === "number" && Number.isFinite(value) ? `${value.toFixed(2)}${suffix}` : "未提供";
+}
+
+function ResearchMetric({ label, value }: { label: string; value: string }) {
+  return <div className="grid min-w-0 gap-1 rounded-lg border bg-background p-2.5">
+    <span className="text-xs text-muted-foreground">{label}</span>
+    <span className="text-sm font-medium break-words tabular-nums">{value}</span>
+  </div>;
+}
+
+function RiskSnapshot({ snapshot }: { snapshot: QuantFinalResult["riskSnapshot"] }) {
+  if (!snapshot || ![snapshot.volatilityPct, snapshot.maxDrawdownPct, snapshot.beta, snapshot.var95_1dPct].some(value => typeof value === "number" && Number.isFinite(value))) return null;
+  return <section aria-label="量化风险画像" className="grid min-w-0 gap-2 rounded-lg bg-muted/40 p-3 md:col-span-2">
+    <h3 className="text-sm font-medium">量化风险画像</h3>
+    <p className="text-xs text-muted-foreground">
+      {snapshot.from && snapshot.asOf ? `${snapshot.from} 至 ${snapshot.asOf} · ` : ""}基于历史收盘价，不代表未来风险。
+    </p>
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <ResearchMetric label="年化波动率" value={formatResearchNumber(snapshot.volatilityPct, "%")} />
+      <ResearchMetric label="最大回撤" value={formatResearchNumber(snapshot.maxDrawdownPct, "%")} />
+      <ResearchMetric label="相对 SPY Beta" value={formatResearchNumber(snapshot.beta)} />
+      <ResearchMetric label="1 日 95% VaR" value={formatResearchNumber(snapshot.var95_1dPct, "%")} />
+    </div>
+    {snapshot.maxDrawdownRecovered || typeof snapshot.correlation === "number" ? <p className="text-xs text-muted-foreground">
+      {snapshot.maxDrawdownRecovered ? `回到前高：${snapshot.maxDrawdownRecovered}。` : ""}
+      {typeof snapshot.correlation === "number" ? `与 SPY 收益相关性：${formatResearchNumber(snapshot.correlation)}。` : ""}
+    </p> : null}
+    {snapshot.notes?.length ? <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">计算口径与限制</summary><ul className="grid list-disc gap-1 pt-1 pl-4">{snapshot.notes.map(note => <li key={note}>{note}</li>)}</ul></details> : null}
+  </section>;
 }
 
 function DataQuality({ run }: { run: QuantAnalysisRun }) {
@@ -834,6 +898,8 @@ function StepReport({ step }: { step: QuantAnalysisStep }) {
   const risks = stringArray(output.risks);
   const limitations = stringArray(output.dataLimitations);
   const reason = typeof output.reason === "string" ? output.reason : step.errorMessage;
+  const invalidation = stringArray(output.invalidationConditions);
+  const sizing = typeof output.positionSizing === "string" ? output.positionSizing.trim() : "";
   return (
     <Card size="sm">
       <CardHeader>
@@ -845,6 +911,14 @@ function StepReport({ step }: { step: QuantAnalysisStep }) {
         <CardAction><StatusBadge status={step.status} /></CardAction>
       </CardHeader>
       <CardContent className="grid gap-3">
+        {step.role === "trader" ? <>
+          {typeof output.entryPrice === "number" || typeof output.stopLoss === "number" ? <div className="grid grid-cols-2 gap-2">
+            <ResearchMetric label="参考入场" value={formatResearchNumber(output.entryPrice)} />
+            <ResearchMetric label="止损参考" value={formatResearchNumber(output.stopLoss)} />
+          </div> : null}
+          {sizing ? <p className="text-sm break-words text-muted-foreground">研究情景：{sizing}</p> : null}
+          {invalidation.length ? <ResultList title="方案失效条件" items={invalidation} /> : null}
+        </> : null}
         {evidence.length ? <ResultList title="证据" items={evidence} /> : null}
         {risks.length ? <ResultList title="风险" items={risks} /> : null}
         {limitations.length ? <ResultList title="数据限制" items={limitations} /> : null}
@@ -885,7 +959,8 @@ function ReflectionPanel({ run }: { run: QuantAnalysisRun }) {
         <Metric label={`${run.ticker} 收益`} value={performance?.tickerReturnPct} />
         <Metric label="SPY 收益" value={performance?.spyReturnPct} />
         <Metric label="超额收益" value={performance?.excessReturnPct} />
-        <div className="sm:col-span-3">
+        {typeof review.lesson === "string" && review.lesson.trim() ? <p className="rounded-lg bg-muted/40 p-3 text-sm leading-relaxed break-words sm:col-span-3"><strong>复盘心得：</strong>{review.lesson}</p> : null}
+        <div className="grid gap-3 sm:col-span-3">
           <ResultList title="有效依据" items={stringArray(review.validEvidence)} />
           <ResultList title="失效依据" items={stringArray(review.invalidEvidence)} />
           <ResultList title="下次改进" items={stringArray(review.improvements)} />
@@ -980,6 +1055,7 @@ function stepStatusName(status: string) {
 function stageName(stage: string) {
   if (!stage) return "等待开始";
   if (stage === "completed") return "已完成";
+  if (stage === "analysts:parallel") return "多位分析师并发研判";
   const analyst = stage.startsWith("analyst:") ? `analyst_${stage.split(":")[1]}` : "";
   if (analyst && ROLE_NAMES[analyst]) return ROLE_NAMES[analyst];
   if (stage.startsWith("debate:bull")) return ROLE_NAMES.bull;

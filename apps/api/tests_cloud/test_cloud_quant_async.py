@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Barrier, Lock, get_ident
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import patch
 
@@ -270,6 +271,84 @@ class CloudQuantAsyncTests(TestCase):
         event_payload = json.loads(data_line.removeprefix("data: "))
         self.assertEqual(event_payload["id"], queued["id"])
         self.assertEqual(event_payload["status"], "completed")
+
+    def test_macro_source_thread_only_uses_the_active_tenant_fred_setting(self):
+        from app.modules.quant_analysis import sources
+        from app.modules.research_settings import update_research_settings
+
+        for session, user_id in (("a", baseline.USER_A), ("b", baseline.USER_B)):
+            self.request("GET", "/api/me", session)
+            with auth.use_user(auth.CurrentUser(user_id, "")):
+                update_research_settings({"fredApiKey": f"fixture-fred-{session}"})
+        seen = []
+        def fetch(url, *, params=None, timeout=10):
+            if url == sources.FRED_OBSERVATIONS_URL:
+                seen.append((auth.get_active_user_id(), params["api_key"]))
+                return {"observations": [{"date": "2026-08-01", "value": "4"}]}
+            return {"news": []}
+        with (auth.use_user(auth.CurrentUser(baseline.USER_A, "")), patch.object(sources, "_fetch_json", side_effect=fetch)):
+            result = sources.collect_analysis_sources(ticker="AAPL", asset_type="EQUITY", effective_date="2026-08-28",
+                                                     today="2026-08-29", analysts=["macro"])
+        self.assertEqual(result["macro"]["status"], "available")
+        self.assertEqual(seen, [(baseline.USER_A, "fixture-fred-a")] * 4)
+        self.assertNotIn("fixture-fred", json.dumps(result))
+
+    def test_cloud_analyst_wave_preserves_tenant_context_and_usage(self):
+        self._setup_byok("a")
+        selected = ["technical", "news", "macro"]
+        barrier = Barrier(3, timeout=8)
+        identities = []
+        def on_call(payload):
+            context = json.loads(payload["messages"][-1]["content"])
+            if "completedResearch" not in context:
+                identities.append((auth.get_active_user_id(), get_ident()))
+                barrier.wait()
+        evidence = {name: {"status": "available", "data": {"asOf": "2026-08-28"}} for name in selected}
+        with (patch("app.modules.quant_analysis.manager.resolve_instrument", side_effect=_sample_instrument),
+              patch("app.modules.quant_analysis.execution.collect_analysis_sources", return_value=evidence)):
+            res = self.request("POST", "/api/quant-analysis/runs", "a", json={"ticker": "AAPL", "analysisDate": "2026-08-28",
+                               "mode": "quick", "analysts": selected})
+            self.assertEqual(res.status_code, 200, res.text)
+            run_id = res.json()["id"]
+            dns_patch, gateway_patch = self._mock_gateway(on_call=on_call)
+            with dns_patch, gateway_patch:
+                self._drain_worker()
+        run = self.request("GET", f"/api/quant-analysis/runs/{run_id}", "a").json()
+        self.assertEqual(run["status"], "completed", run.get("errorMessage"))
+        self.assertEqual({user for user, _ in identities}, {baseline.USER_A})
+        self.assertEqual(len({thread for _, thread in identities}), 3)
+        self.assertEqual(run["actualCalls"], 11)
+        self.assertEqual(sum(step["tokensIn"] for step in run["steps"]), 11 * 13)
+        self.assertEqual(sum(step["tokensOut"] for step in run["steps"]), 11 * 9)
+        self.assertTrue(run["finalResult"]["provenance"]["parallelAnalysts"])
+        self.assertEqual(self.request("GET", f"/api/quant-analysis/runs/{run_id}", "b").status_code, 404)
+
+    def test_cancel_mid_wave_counts_calls_without_starting_next_wave(self):
+        self._setup_byok("a")
+        selected = ["technical", "fundamentals", "news", "social", "macro"]
+        lock = Lock()
+        calls = []
+        def on_call(_payload):
+            with lock:
+                calls.append(1)
+                if len(calls) == 1:
+                    canceled = self.request("POST", f"/api/quant-analysis/runs/{run_id}/cancel", "a")
+                    self.assertEqual(canceled.json()["status"], "cancel_requested")
+        evidence = {name: {"status": "available", "data": {"asOf": "2026-08-28"}} for name in selected}
+        with (patch("app.modules.quant_analysis.manager.resolve_instrument", side_effect=_sample_instrument),
+              patch("app.modules.quant_analysis.execution.collect_analysis_sources", return_value=evidence)):
+            res = self.request("POST", "/api/quant-analysis/runs", "a", json={"ticker": "MSFT", "analysisDate": "2026-08-28",
+                               "mode": "quick", "analysts": selected})
+            self.assertEqual(res.status_code, 200, res.text)
+            run_id = res.json()["id"]
+            dns_patch, gateway_patch = self._mock_gateway(on_call=on_call)
+            with dns_patch, gateway_patch:
+                self._drain_worker()
+        run = self.request("GET", f"/api/quant-analysis/runs/{run_id}", "a").json()
+        self.assertEqual(run["status"], "canceled")
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(run["actualCalls"], 3)
+        self.assertEqual(len(run["steps"]), 3)
 
     def test_tenant_active_limit_is_atomic_and_isolated(self):
         self._setup_byok("a")

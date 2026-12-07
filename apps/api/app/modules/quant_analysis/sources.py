@@ -9,6 +9,7 @@ import re
 import time as time_module
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from datetime import date, datetime, timedelta, timezone
 from io import StringIO
 from typing import Any
@@ -21,6 +22,8 @@ import requests
 from app.core import settings
 from app.modules.indicators import add_indicators, latest_metrics
 from app.modules.market import get_chart
+from app.modules.quant_analysis.risk_metrics import compute_relative_benchmark, compute_risk_metrics
+from app.modules.quant_analysis.sec_edgar import collect_sec_edgar_fundamentals
 from app.modules.research_settings import load_research_settings
 from app.modules.research_news import (
     _company_search_terms, _contains_news_term, _related_ticker_symbols, _news_relevance, _deduplicate_news
@@ -71,6 +74,7 @@ FRED_SERIES = {
     "CPIAUCSL": "CPI",
     "UNRATE": "失业率",
 }
+REAL_CHART_SOURCES = frozenset({"yahoo", "nasdaq", "finnhub", "twelvedata", "alphavantage"})
 ANALYST_ORDER = ("technical", "fundamentals", "news", "social", "macro")
 ANALYSIS_WINDOW_DAYS = 7
 SOCIAL_WINDOW_DAYS = 14
@@ -183,21 +187,21 @@ def collect_analysis_sources(
                 continue
             if analyst == "technical":
                 tasks[analyst] = executor.submit(
-                    collect_technical, ticker, effective_date
+                    copy_context().run, collect_technical, ticker, effective_date
                 )
             elif analyst == "fundamentals":
                 tasks[analyst] = executor.submit(
-                    collect_fundamentals, ticker, asset_type, effective_date
+                    copy_context().run, collect_fundamentals, ticker, asset_type, effective_date
                 )
             elif analyst == "news":
-                tasks[analyst] = executor.submit(collect_news, ticker, effective_date)
+                tasks[analyst] = executor.submit(copy_context().run, collect_news, ticker, effective_date)
             elif analyst == "social":
                 tasks[analyst] = executor.submit(
-                    collect_social, ticker, requested_date or effective_date
+                    copy_context().run, collect_social, ticker, requested_date or effective_date
                 )
             elif analyst == "macro":
                 tasks[analyst] = executor.submit(
-                    collect_macro,
+                    copy_context().run, collect_macro,
                     effective_date,
                     include_polymarket=bool(
                         policy[analyst].get("polymarketEnabled")
@@ -224,7 +228,7 @@ def collect_technical(ticker: str, effective_date: str) -> dict[str, Any]:
             "samplePreview": {"latestClose": latest_close},
             "sources": [_source("sample", "", effective_date, False)],
         }
-    if chart.get("source") not in {"yahoo", "nasdaq", "finnhub", "twelvedata", "alphavantage"} or not bars:
+    if chart.get("source") not in REAL_CHART_SOURCES or not bars:
         return _unavailable("technical", "真实行情数据不可用。")
     if _has_unsettled_latest_bar(chart, effective_date):
         return _unavailable(
@@ -237,11 +241,13 @@ def collect_technical(ticker: str, effective_date: str) -> dict[str, Any]:
     metrics = _json_safe(latest_metrics(add_indicators(frame)))
     spy_chart = get_chart("SPY", "10y", "1d")
     spy_bars = _bars_through_date(spy_chart.get("bars"), effective_date)
-    if _has_unsettled_latest_bar(spy_chart, effective_date):
+    spy_is_real = spy_chart.get("source") in REAL_CHART_SOURCES
+    if spy_is_real and _has_unsettled_latest_bar(spy_chart, effective_date):
         return _unavailable(
             "technical", f"SPY 在 {effective_date} 的最新行情尚无完整收盘价。"
         )
-    relative = _relative_returns(bars, spy_bars)
+    spy_real_bars = spy_bars if spy_is_real else []
+    relative = _relative_returns(bars, spy_real_bars)
     return {
         "analyst": "technical",
         "status": "available",
@@ -249,10 +255,12 @@ def collect_technical(ticker: str, effective_date: str) -> dict[str, Any]:
             "asOf": str(bars[-1]["time"])[:10],
             "metrics": {**metrics, **relative},
             "recentBars": bars[-30:],
+            "riskMetrics": compute_risk_metrics(bars),
+            "relativeBenchmark": compute_relative_benchmark(bars, spy_real_bars),
         },
         "sources": [
             _source(str(chart.get("source")), "", effective_date, True),
-            _source(str(spy_chart.get("source")), "SPY benchmark", effective_date, True),
+            *([_source(str(spy_chart.get("source")), "SPY benchmark", effective_date, True)] if spy_is_real else []),
         ],
     }
 
@@ -392,6 +400,13 @@ def collect_fundamentals(
                 result["data"]["valuationSnapshot"] = yahoo_result["data"]
                 result["sources"] = [*yahoo_result["sources"], *result["sources"]]
             return result
+        if not any("超过 100 天有效期" in error for error in nasdaq_errors):
+            fallback = collect_sec_edgar_fundamentals(ticker, effective_date)
+            if fallback:
+                if yahoo_result:
+                    fallback = {**fallback, "data": {**fallback["data"], "valuationSnapshot": yahoo_result["data"]},
+                                "sources": [*fallback["sources"], *yahoo_result["sources"]]}
+                return fallback
 
     details = "；".join(
         item
@@ -1016,8 +1031,9 @@ def collect_macro(
                 except Exception as exc:
                     errors.append(f"FRED {series_id}: {_sanitize_fred_error(exc, fred_key)}")
         collected_series = {str(item.get("series")) for item in fred}
-        if historical and not fred_key:
-            errors.append("历史 FRED 需要 API Key 才能固定数据 vintage；已跳过当前修订值 CSV。")
+        if historical:
+            if len(collected_series) < len(FRED_SERIES):
+                errors.append("历史 FRED 的指定 vintage 不完整；已跳过当前修订值 CSV。")
         else:
             for series_id, label in FRED_SERIES.items():
                 if series_id in collected_series:
@@ -1191,13 +1207,13 @@ def _collect_cloud_fred(
                 errors.append(f"FRED {series_id}: {last_error[0]}")
 
     collected_series = {str(item.get("series")) for item in fred}
-    if historical and not fred_key:
+    if historical:
         missing_historical = False
         for series_id in FRED_SERIES:
             if series_id in collected_series:
                 continue
             cache_key = fred_cache_key(series_id, effective_date, fred_vintage)
-            cached = read_fresh_shared(cache_key) or read_stale_shared(cache_key)
+            cached = (read_fresh_shared(cache_key) or read_stale_shared(cache_key)) if not fred_key else None
             if (
                 cached is not None
                 and isinstance(cached.data, dict)
@@ -1208,7 +1224,7 @@ def _collect_cloud_fred(
             else:
                 missing_historical = True
         if missing_historical:
-            errors.append("历史 FRED 需要 API Key 才能固定数据 vintage；已跳过当前修订值 CSV。")
+            errors.append("历史 FRED 的指定 vintage 不完整；已跳过当前修订值 CSV。")
     else:
         for series_id, label in FRED_SERIES.items():
             if series_id in collected_series:

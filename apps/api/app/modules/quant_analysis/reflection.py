@@ -70,7 +70,8 @@ def generate_reflection(run_id: str, *, today: str | None = None) -> dict[str, A
             "role": "system",
             "content": (
                 "你负责复盘一份历史公开研究结论。只使用给定结论和后续价格表现，"
-                "输出 JSON 对象，不补充个人财务或交易信息。"
+                "引用给定的五日标的收益与相对 SPY 的超额收益。五个交易日可能短于原结论的研究周期；"
+                "区分短期波动与核心假设被证伪。证据不足以判断时，verdictCorrect 填 null。输出 JSON 对象，不补充个人财务或交易信息。"
             ),
         },
         {
@@ -84,6 +85,7 @@ def generate_reflection(run_id: str, *, today: str | None = None) -> dict[str, A
                         "validEvidence": "string[]",
                         "invalidEvidence": "string[]",
                         "improvements": "string[]",
+                        "lesson": "string：用 1–2 句话总结下次可用的公开研究经验",
                     },
                 },
                 ensure_ascii=False,

@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import re
 from typing import Any
 
 
 ANALYST_ORDER = ("technical", "fundamentals", "news", "social", "macro")
-ANALYSIS_PIPELINE_VERSION = "quant-analysis-v5-news-summaries-units"
+ANALYSIS_PIPELINE_VERSION = "quant-analysis-v6-tradingagents-kernel"
 
 
 def build_input_signature(
@@ -67,16 +69,45 @@ def build_stage_plan(mode: str, analysts: list[str]) -> list[dict[str, Any]]:
     return steps
 
 
+def coerce_optional_float(value: Any) -> float | None:
+    if isinstance(value, str):
+        value = value.strip().lstrip("$€£¥").strip()
+        if not re.fullmatch(r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?", value):
+            return None
+        value = value.replace(",", "")
+    elif isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except (OverflowError, ValueError):
+        return None
+    return (round(number, 4) or None) if math.isfinite(number) and number > 0 else None
+
+
+def _reject_constant(value: str) -> None:
+    raise ValueError("AI response contains a non-finite number")
+
+
 def parse_structured_response(content: str) -> dict[str, Any]:
     stripped = content.strip()
     if stripped.startswith("```"):
-        lines = stripped.splitlines()
-        if lines and lines[0].startswith("```"):
-            lines = lines[1:]
+        lines = stripped.splitlines()[1:]
         if lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
+            lines.pop()
         stripped = "\n".join(lines).strip()
-    parsed = json.loads(stripped)
+    decoder = json.JSONDecoder(parse_constant=_reject_constant)
+    try:
+        parsed = decoder.decode(stripped)
+    except json.JSONDecodeError:
+        # raw_decode finds the balanced end and respects braces inside strings.
+        # Never reinterpret a malformed array or a truncated object as a valid nested object.
+        if stripped.startswith("[") or "{" not in stripped:
+            raise
+        start = stripped.index("{")
+        parsed, end = decoder.raw_decode(stripped[start:])
+        trailing = stripped[start + end:]
+        if "{" in trailing or "}" in trailing:
+            raise ValueError("AI response contains more than one object")
     if not isinstance(parsed, dict):
         raise ValueError("AI response must be a JSON object")
     return parsed
