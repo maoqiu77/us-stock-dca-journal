@@ -4,7 +4,7 @@
 
 <p align="center">
   <strong>把投资研究和决策过程，留在自己的工作台。</strong><br>
-  持仓 · 行情 · AI 研究 · 交易复盘
+  持仓 · 行情 · AI 研究 · 量化分析 · 交易复盘
 </p>
 
 <p align="center">
@@ -13,26 +13,29 @@
   <img alt="Next.js" src="https://img.shields.io/badge/Next.js-16-111111?style=flat-square&logo=nextdotjs&logoColor=white">
   <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-0.115+-009688?style=flat-square&logo=fastapi&logoColor=white">
   <img alt="Python" src="https://img.shields.io/badge/Python-3.12+-3776AB?style=flat-square&logo=python&logoColor=white">
-  <img alt="Local first" src="https://img.shields.io/badge/Local--first-Private_by_default-7C3AED?style=flat-square">
+  <img alt="Dual Mode" src="https://img.shields.io/badge/Dual--mode-Local_SQLite_%7C_Cloud_Multi--user-7C3AED?style=flat-square">
 </p>
 
 <p align="center">
   <a href="#中文">中文</a> · <a href="#english">English</a>
   <br>
-  <a href="#产品界面">界面预览</a> · <a href="#核心能力">功能介绍</a> · <a href="#下载与运行">下载安装</a> · <a href="#隐私与数据边界">隐私</a> · <a href="#开发指南">开发指南</a>
+  <a href="#核心能力">功能介绍</a> · <a href="#双模式与云端部署">双模式与云端部署</a> · <a href="#产品界面">界面预览</a> · <a href="#下载与运行">本地安装</a> · <a href="#隐私与数据边界">隐私安全</a> · <a href="#开发指南">开发指南</a>
 </p>
 
 ---
 
-这是一款面向美股个股与 ETF 的本地投资研究和交易复盘工具。从观察市场、记录持仓，到提出问题、保存判断，每一步都可以在同一个工作台完成。
+这是一款面向美股个股与 ETF 的投资研究与交易复盘工作台，采用**单仓库双模式**架构：
+
+- **本地模式（`APP_MODE=local`，默认）**：单用户免登录，私有账本与密钥全部留在本机 `storage/local/` SQLite 中。
+- **云端多用户模式（`APP_MODE=cloud`）**：支持 Docker Compose 自部署，集成 Firebase 登录、PostgreSQL 16 租户强隔离、多协议 BYOK（自带密钥）加密存储、Redis 共享行情缓存、ARQ 后台异步量化任务、移动端响应式布局与 PWA 添加到主屏幕。
 
 <p align="center">
   <a href="docs/screenshots/overview.png"><img src="docs/screenshots/overview.png" alt="持仓手记总览界面" width="100%"></a>
 </p>
-<p align="center"><sub>桌面工作台 · 总览、市场看板、AI 日历和量化分析</sub></p>
+<p align="center"><sub>桌面工作台 · 总览、多市场看板、AI 日历、量化分析与交易记录</sub></p>
 
 > [!NOTE]
-> 本 README 描述 `main` 分支的源码现状。发布版界面与功能可能不同；`v1.3.2-rc.1` 是源码候选，不是一键安装包。
+> 本 README 描述 `main` 分支的源码现状。历史 Releases 中的安装包对应其发布时的桌面本地版本，云端多用户与量化 v6 升级可直接基于 `main` 源码运行或使用 Docker Compose 部署。
 
 > [!WARNING]
 > 本项目用于研究与复盘，不连接券商账户执行交易，也不会自动下单。量化结果与 AI 内容不构成投资建议。
@@ -41,15 +44,44 @@
 
 | 观察与记录 | 研究与复盘 |
 | --- | --- |
-| **📊 资产总览**<br>查看持仓成本、盈亏、今日变动与技术状态。 | **✨ AI 投资助手**<br>围绕持仓、标的与新闻提问，发送前预览资料范围。 |
-| **📈 多市场看板**<br>管理美股、场内 ETF 和场外基金自选，查看来源与行情。 | **🧠 量化分析**<br>结合公开数据、多角色研判和风险复核生成研究报告。 |
-| **🧾 交易记录**<br>录入交易流水或导入持仓截图，维护成本和目标仓位。 | **🗓️ AI 日历与复盘**<br>按日期回看研究、追问、手记和投资判断。 |
+| **📊 资产总览**<br>查看持仓成本、浮动盈亏、今日变动、技术状态与新用户起步引导；仅在部分标的缺报价时展示覆盖提示。 | **✨ AI 投资助手**<br>围绕持仓、标的与新闻连续对话，发送前预览资料范围并冻结快照，支持快速分析与自主研究。 |
+| **📈 多市场看板**<br>管理美股、场内 ETF 和场外基金自选，查看数据来源、实时报价与 K 线图（移动端防纵向滑屏误触）。 | **🧠 量化分析（v6 内核）**<br>可复算量化风险画像 + SEC EDGAR 财报回退 + 多角色分批并行研判、多空辩论与风险复核；云端异步后台运行。 |
+| **🧾 交易记录**<br>手动录入交易或上传多张券商截图（确认后再写入流水 / 校准检查点），自动维护 FIFO 成本。 | **🗓️ AI 日历与复盘**<br>按日期回看对话、手记、投资判断与投资政策，在总览/日历页按需提醒到期复盘。 |
 
-私有运行数据默认存放在本机；公开行情不可用时，页面显示明确的不可用状态或带原始观察时间的真实缓存。示例数据仅用于显式开发或测试。
+**桌面端 + 手机端 + PWA**：桌面端提供侧边栏工作台；移动端自动切换为 5-Tab 底部药丸导航与分组式「我的」抽屉，支持 `standalone` PWA 添加到主屏幕、安全区适配与 `≥44px` 触控热区。公开行情不可用时，页面显示明确的不可用状态或带原始观察时间的真实缓存，不会在生产路径混入示例数据。
+
+## 双模式与云端部署
+
+前后端分别通过 `APP_MODE` 与 `NEXT_PUBLIC_APP_MODE` 切换运行模式，保持本地免登录体验 100% 兼容：
+
+| 能力模块 | 本地模式（`APP_MODE=local`，默认） | 云端多用户模式（`APP_MODE=cloud`） |
+| --- | --- | --- |
+| 用户认证 | 免登录单用户（`local-default`） | Firebase Auth（Google 一键登录 + 邮箱密码注册/登录 + 忘记密码） |
+| 数据库 | 本地 SQLite（`storage/local/app.db`） | PostgreSQL 16 + Alembic 顺序迁移（所有私有表按 `user_id` 强隔离） |
+| AI 密钥与协议 | 本机分服务商保存 | 多渠道 BYOK（OpenAI 兼容 / Anthropic 原生 / Gemini 原生），Fernet 密文存储 + 场景路由 |
+| 量化分析执行 | 本机执行 | Redis + ARQ 独立 Worker 后台异步执行（锁屏/关闭页面不中断，支持取消与恢复） |
+| 行情共享缓存 | 本地缓存 | Redis + PostgreSQL 跨用户共享缓存（Singleflight 防击穿 + 陈旧缓存兜底 + 频率限制） |
+| 数据备份与恢复 | 本机完整备份下载 + 浏览器草稿导出 | 单用户 JSON/CSV 导入导出 + 服务端 `deploy/backup_db.sh` 每日只写备份到私有 GCS 桶 |
+| 本地维护入口 | 保留 GitHub 检查更新 | 自动隐藏并禁用（服务端返回 `403`） |
+
+### 云端容器化部署（Docker Compose + Caddy）
+
+仓库内置生产编排文件 `docker-compose.prod.yml`、自动 HTTPS 反向代理 `deploy/Caddyfile`、环境变量模板 `.env.cloud.example` 与 GCS 定时备份脚本 `deploy/backup_db.sh`：
+
+```bash
+umask 077
+cp .env.cloud.example .env.cloud
+chmod 600 .env.cloud
+# 填写域名、数据库密码、Fernet 主密钥及 Firebase 配置（严禁提交 .env.cloud）
+docker compose --env-file .env.cloud -f docker-compose.prod.yml config --quiet
+docker compose --env-file .env.cloud -f docker-compose.prod.yml up -d --build --wait
+```
+
+日常无损升级请先执行备份，再拉取代码并重建 `web / api / worker`，**严禁对生产环境执行 `down -v`**。完整的容器网络边界、Alembic 迁移守卫、本地 Compose 验收及 GCE + GCS 每日定时备份（含桶级 `Object Creator` + `Object Viewer` 权限、关闭并行分片上传与 `/snap/bin` cron `PATH`）详见 [云端部署与运维说明](deploy/README.md)。
 
 ## 产品界面
 
-截图来自当前主线，使用隔离的空账本和默认自选。行情是截图时的公开数据，可能变化或不可用。
+以下截图展示桌面端核心工作区（使用隔离空账本与默认自选；行情为截图时的公开数据，可能变化或不可用）：
 
 <table>
   <tr>
@@ -62,20 +94,22 @@
   </tr>
 </table>
 
-**量化分析** · 选择研究深度和分析师，查看多角色研判与历史报告。可选的结果反思在第 5 个后续交易日后手动生成。
+**量化分析** · 选择标的、日期、研究深度与分析师，查看量化风险画像、多角色研判、参考入场/止损、推翻条件、数据缺口与历史报告。可选的五日结果反思在后续第 5 个交易日后手动生成。
 
 [![量化分析：研究配置、分析师开关与历史报告](docs/screenshots/quant-analysis.png)](docs/screenshots/quant-analysis.png)
 
 ## 从观察到复盘
 
-1. **建立观察清单**：在总览和看板中查看标的、行情与技术状态。
-2. **记录自己的决策**：维护持仓、交易和投资政策；截图导入需要支持图片的模型。
-3. **开展研究**：在 AI 日历提问并预览发送范围，或使用量化分析研究公开市场信息。
-4. **回看与调整**：按日期查阅研究、对话和手记，结合到期复盘重新检查判断。
+1. **建立观察清单**：在总览和多市场看板查看标的、实时报价与技术状态。
+2. **记录自己的决策**：手动录入交易或上传券商截图（发送前核对、确认后再记账）；维护投资判断与个人政策。
+3. **开展研究**：在 AI 日历提问并预览发送范围，或在量化分析页发起多智能体公开数据研判。
+4. **回看与调整**：按日期查阅对话与手记，结合到期复盘提醒与五日量化反思持续复盘。
 
 ## 下载与运行
 
-前往 [Releases](https://github.com/maoqiu77/us-stock-dca-journal/releases) 下载当前候选或稳定版。当前候选源码包可直接下载：[v1.3.2-rc.1 源码归档](https://github.com/maoqiu77/us-stock-dca-journal/releases/download/v1.3.2-rc.1/stock-trading-platform-next-v1.3.2-rc.1.zip)。该包用于源码审查和本地开发，不是一键运行包；请不要把 GitHub 自动生成的 `Source code (zip)` 当作安装包。
+### 方式一：本地桌面安装包（Releases）
+
+前往 [Releases](https://github.com/maoqiu77/us-stock-dca-journal/releases) 下载稳定版安装包（如 `v1.3.2`）；`v1.3.2-rc.1` 仅作源码归档，不是一键安装包。请不要把 GitHub 自动生成的 `Source code (zip)` 当作安装包。
 
 | 系统 | v1.3.2 安装包 | 启动方式 |
 | --- | --- | --- |
@@ -87,116 +121,116 @@
 2. 双击启动文件，等待浏览器打开 <http://127.0.0.1:3000/>。
 3. 使用期间保持控制台或终端窗口开启；关闭窗口会停止本地服务。
 
-如果 macOS 首次阻止运行，请右键启动文件，选择“打开”，再确认一次。发布版仅在本机 `127.0.0.1:3000` 提供服务，不向局域网开放私有交易数据。
+如果 macOS 首次阻止运行，请右键启动文件，选择“打开”，再确认一次。本地发布版仅监听 `127.0.0.1:3000`，不向局域网开放私有交易数据。
 
-<details>
-<summary><strong>查看版本说明</strong></summary>
+### 方式二：源码运行最新 `main` 或自部署云端版
 
-- **v1.3.2 稳定版**：提供 Windows 和 macOS 运行包；包含应用内版本检查、更新前备份与安装包校验。
-- **v1.3.2-rc.1 源码候选**：用于审查和本地开发，不包含私有运行数据，也不替代安装包的签名、公证和真机验收。
-- 更早版本的改动和下载文件见 [Releases](https://github.com/maoqiu77/us-stock-dca-journal/releases)。
-
-</details>
+- 本地开发运行见下方 [开发指南](#开发指南)。
+- 云端多用户 Docker Compose 部署见 [deploy/README.md](deploy/README.md)。
 
 ## 隐私与数据边界
 
 > [!IMPORTANT]
-> 私有运行数据默认写入 `storage/local/`，该目录已被 Git 忽略。公开示例位于 `storage/templates/`。备份、截图或提交代码前，仍应确认其中不含真实账户信息、交易流水、券商导出文件、API Key、Cookie 或数据库。
+> 本地私有运行数据默认写入 `storage/local/`，云端部署配置写入 `.env.cloud`，两者均已被 Git 忽略。公开示例位于 `storage/templates/`。提交代码、导出备份或分享截图前，请确认不含真实账号信息、交易流水、API Key、Cookie 或数据库文件。
 
-| 数据类型 | 默认位置 | 是否可提交 |
-| --- | --- | --- |
-| 示例自选股、虚构评测数据 | `storage/templates/` | 可以，但必须是合成数据 |
-| 账户、持仓、交易流水、AI 记录 | `storage/local/app.db` | **不可以** |
-| AI / FRED Key 与本地设置 | `storage/local/` | **不可以** |
-| 量化报告、运行阶段与反思 | `storage/local/quant-analysis/`、本地 SQLite | **不可以** |
+| 数据类型 | 本地模式默认位置 | 云端模式存储方式 | 是否可提交 |
+| --- | --- | --- | --- |
+| 示例自选股、虚构评测数据 | `storage/templates/` | 同左 | 可以（仅限合成数据） |
+| 账户、持仓、交易流水、AI 记录 | `storage/local/app.db` | PostgreSQL（按 `user_id` 隔离） | **不可以** |
+| AI / FRED API Key | `storage/local/` | PostgreSQL Fernet 密文（仅返回掩码） | **不可以** |
+| 量化报告、运行阶段与反思 | `storage/local/quant-analysis/`、本地 SQLite | PostgreSQL（按 `user_id` 隔离） | **不可以** |
+| 持仓截图原图 | 不落盘，处理完释放 | 不持久化原图，转发所选视觉模型后释放 | **不可以** |
 
-AI 建议与量化分析遵循不同的数据范围：
+AI 建议与量化分析遵循严格区分的数据边界与安全约束：
 
-- **AI 建议**可以在用户确认后发送账户、持仓、交易与策略上下文到用户选择的 AI 服务商。
-- **量化分析**只发送标的代码、公开市场数据和公开新闻摘要，不发送账户余额、持仓、现金或交易流水。
-- 合成 fixture 只用于显式开发/测试注入，不作为生产行情或 AI 事实依据。
+- **AI 建议 / 日历**：每次发送前展示预览范围，仅在用户确认后将对应持仓、交易与手记上下文发送给用户自选的 AI 渠道。
+- **量化分析**：只发送标的代码、公开市场数据、公开财报与公开新闻摘要，不发送账户余额、持仓成本或交易流水。
+- **云端安全红线**：自定义 Base URL 强制公网 HTTPS 并做 DNS 解析级 SSRF 校验（禁止内网、回环与云元数据地址，且禁用 302 跳转）；全链路日志自动脱敏 Key 与鉴权头；合成 fixture 仅限显式开发/测试注入。
 
-## AI 连接设置
+## AI 连接设置（本地模式与云端 BYOK）
 
-在「AI 模型配置」中先选择服务商，再输入 API 密钥。支持第三方 API、DeepSeek、Kimi、GLM、OpenAI、Claude、通义千问、MiniMax 和硅基流动。官方预设使用普通 API 地址和默认模型，通常只需填密钥；国内平台预设使用中国区地址，其他地区或专用套餐请使用第三方配置。
+- **本地模式**：在「AI 模型配置」中选择预设服务商（DeepSeek、Kimi、GLM、OpenAI、Claude、通义千问、MiniMax、硅基流动或第三方自定义）并填写 API 密钥即可；高级设置支持切换协议（自动检测 / Chat Completions / Responses / Anthropic Messages）与复杂/简单任务模型，密钥按服务商分本机独立保存。
+- **云端模式（多格式 BYOK）**：支持同时配置多个自带 AI 渠道，原生适配 `OpenAI 兼容`、`Anthropic 原生` 与 `Google Gemini 原生` 三种协议方言；支持一键测试连接（含中文诊断）、单渠道并发上限控制与 `429 / 5xx` 指数退避重试，并可按 **AI 日历与对话 / 持仓截图识别 / 量化主分析 / 量化轻量总结** 四个场景独立路由与覆盖模型。
 
-「高级设置」可更换复杂／简单任务模型及受支持的协议。第三方支持自动检测、Chat Completions、Responses 和 Anthropic Messages；测试连接成功后，返回的模型列表也会加入模型输入框建议。未知模型可手动输入，实际可用性以服务商和连接测试为准。
-
-每个服务商的配置和密钥分别保存在本机，旧配置自动归入第三方 API。切换服务商不会混用密钥；更换第三方地址后需重新输入密钥。识别持仓截图需要支持图片的简单任务模型，文字连接测试不验证图片能力。
+识别持仓截图需要启用支持图片的模型/渠道；文字连通测试不验证图片识别能力。
 
 ## 量化分析
 
-量化分析支持 Yahoo 可识别的美国个股和 ETF，并明确分开“可复算事实”和“非确定性研判”。
+量化分析支持美股个股与 ETF，并明确区分“可复算数值事实”与“非确定性多角色研判”：
 
 ```mermaid
 flowchart LR
-    A[公开市场数据] --> B[指标与相对表现]
-    B --> C[多角色分析]
+    A[公开市场数据 / SEC EDGAR / FRED] --> B[指标与量化风险画像]
+    B --> C[多分析师分批并行研判]
     C --> D[多空辩论]
-    D --> E[风险审查]
-    E --> F[结构化结论]
-    F --> G[可选：第 5 个后续交易日后手动生成反思]
+    D --> E[交易方案与风险复核]
+    E --> F[结构化结论 / 推翻条件 / 数据缺口]
+    F --> G[可选：第 5 个后续交易日后手动反思]
 ```
 
-可复算层包括均线、RSI、MACD、布林带、ATR、VWMA、回撤和相对 SPY 收益。AI 层可以组合技术面、基本面或 ETF 结构、新闻、社交情绪和宏观事件，再经过多空讨论与风险评估形成研究结论。
+- **可复算数值层**：除均线、RSI、MACD、布林带、ATR、VWMA 与相对 SPY 收益外，v6 内核新增纯数值计算的**量化风险画像**（年化波动率、20 日波动率、最大回撤及回本日期、1 日 95% VaR / Expected Shortfall、Sharpe / Sortino / Calmar、相对 SPY Beta / 相关性 / R² 与未复权拆股提示）。
+- **数据来源与时点保护**：美股基本面新增免 Key 的 **SEC EDGAR** 时点回退（严格按 `filed <= effective_date` 过滤）；历史日期自动禁用当前基本面快照、当前社交情绪与当前 Polymarket；配置 FRED Key 后宏观序列固定历史 vintage，不回退当前修订值。
+- **多角色并发与结构化输出**：按渠道 `max_concurrency` 分批并发执行分析师并在取消时及时止损；最终报告校验绝对价格口径并输出目标价、参考入场、止损参考、推翻条件、数据缺口与研究内核溯源信息。快速模式通常约“分析师数量 + 8”次调用，深度模式约“分析师数量 + 18”次调用。
+- **云端后台异步执行**：在云端模式下由 ARQ Worker 持久化执行，前端轮询实时进度，锁屏、切换应用或刷新页面均不中断。
 
-历史分析不会混入当前基本面快照、当前社交情绪或当前 Polymarket 数据。配置 FRED Key 时，宏观序列会固定到分析日期对应的数据 vintage。快速模式通常需要“分析师数量 + 8”次 AI 调用，深度模式通常需要“分析师数量 + 18”次；结构化 JSON 修复可能额外调用一次。
-
-多角色研究流程参考了 [TauricResearch/TradingAgents](https://github.com/TauricResearch/TradingAgents) 的角色分工与研究辩论思路。本项目没有安装或打包 TradingAgents，而是在 Next.js + FastAPI 架构和本地隐私边界内独立实现。详见 [第三方说明](THIRD_PARTY_NOTICES.md)。
+多角色研究流程参考了 [TauricResearch/TradingAgents](https://github.com/TauricResearch/TradingAgents) 的角色分工与研究辩论思路，在 Next.js + FastAPI 架构与本项目隐私边界内独立实现。详见 [第三方说明](THIRD_PARTY_NOTICES.md)。
 
 ## 技术架构
 
 ```mermaid
 flowchart LR
-    Browser[浏览器] --> Web[Next.js 16 + React 19]
-    Web --> API[FastAPI]
-    API --> DB[(本地 SQLite)]
-    API --> Public[公开市场数据源]
-    Public -. 不可用 .-> Unavailable[明确不可用状态]
+    Client["浏览器 / 手机 PWA"] --> Proxy["Caddy 自动 HTTPS（云端）"]
+    Proxy --> Web["Next.js 16 + React 19"]
+    Proxy --> API["FastAPI (Python 3.12)"]
+    Web -. 本地模式直连 .-> API
+    API --> LocalDB[("本地模式: SQLite")]
+    API --> CloudDB[("云端模式: PostgreSQL 16")]
+    API --> Redis[("云端模式: Redis 缓存与队列")]
+    Redis --> Worker["ARQ 异步量化 Worker"]
+    Worker --> CloudDB
+    API --> Public["公开行情 / SEC EDGAR / FRED / 用户 BYOK AI"]
 ```
 
-| 目录 | 职责 |
+| 目录 / 文件 | 职责 |
 | --- | --- |
-| `apps/web` | Next.js、React、shadcn/ui、TanStack Query 与 Lightweight Charts |
-| `apps/api` | FastAPI、本地数据、行情适配、指标、回测与 AI 工作流 |
-| `storage/templates` | 可公开的合成示例和配置模板 |
-| `storage/local` | 被 Git 忽略的私有运行数据 |
+| `apps/web` | Next.js 16、React 19、shadcn/ui（Base UI）、TanStack Query、Lightweight Charts 与 PWA |
+| `apps/api` | FastAPI、双模式数据访问与 Alembic 迁移、多协议 LLM 网关、行情共享缓存、量化内核与 ARQ Worker |
+| `deploy` & `docker-compose.prod.yml` | 云端生产编排、Caddy 反向代理配置、GCS 数据库定时备份脚本与运维说明 |
+| `storage/templates` | 可公开的合成示例与配置模板 |
+| `storage/local` | 被 Git 忽略的本地私有运行数据与虚拟环境 |
 | `apps/miniprogram` | 开发中的微信小程序，发布与真机验收状态见其文档 |
-| `packages` | 桌面端与小程序使用的共享领域、上下文和行情代码 |
-| `stock_rotation_v1` | 独立的股票轮动研究与回测原型，不接入桌面交易流程 |
-| `scripts` | 启动、迁移、发布与公开安全检查 |
+| `packages` | 桌面端与小程序共享的领域模型、上下文与行情代码 |
+| `stock_rotation_v1` | 独立的股票轮动研究与回测原型，不接入主交易流程 |
+| `scripts` | 本地启动器、测试入口、发布打包与公开安全检查 |
 
 ## 开发指南
 
-开发环境需要 **Python 3.12+** 和 **Node.js 24**。桌面运行分为两种模式：基础模式提供本地账本、行情缓存、备份恢复和 Web 工作台；可选 Agent 模式另需 Python 3.12 与 `apps/api/requirements-agent.lock`，仅在完整依赖环境中承诺 Agent 测试。发行包当前声明 `runtimeMode: base`，不会把 Agent 依赖悄悄打进基础包。
-
-| 能力 | 基础模式 | Agent 模式 |
-| --- | --- | --- |
-| Web / 本地 FastAPI / 合成离线备份恢复 | 支持 | 支持 |
-| 公开行情 | 真实观察、真实缓存或不可用 | 同左 |
-| AI Journal Agent 工具执行 | 不启用 | 需本地模型配置和锁定依赖；本地测试不调用模型 |
-
-基础 API 测试使用隔离临时数据目录：`npm run test:api:base`；完整 Agent 环境使用 `npm run test:api:agent`。后者若有任何跳过测试会失败。安装和恢复演练见 [U02 备份恢复说明](优化/U02_备份恢复说明.md)。
+开发环境需要 **Python 3.12+** 和 **Node.js 24**。
 
 ```bash
+# 1. 安装前端依赖与本地基础 API 环境
 npm ci
 npm run setup:api
-```
 
-分别启动 API 和网页端：
-
-```bash
+# 2. 分别启动本地 API (8000) 与 Web (3000)
 npm run dev:api
 npm run dev:web
 ```
 
-`setup:api` 使用 `python3.12` 创建 `storage/local/base-dev-venv`，与 `dev:api` 使用的路径一致。网页端默认位于 <http://127.0.0.1:3000/>，API 默认位于 <http://127.0.0.1:8000/>。本仓库的 `一键打开股票交易平台.command` 使用单独的 Agent 环境；准备方法见 [Agent 运行环境](docs/implementation/ai-journal-agent/RUNTIME_PY312.md)。提交前运行完整检查：
+`setup:api` 使用 `python3.12` 创建 `storage/local/base-dev-venv`，网页默认访问 <http://127.0.0.1:3000/>，API 默认监听 <http://127.0.0.1:8000/>。本仓库的 `一键打开股票交易平台.command` 使用单独的 Agent 环境，准备方式见 [Agent 运行环境](docs/implementation/ai-journal-agent/RUNTIME_PY312.md)。
+
+### 测试与提交前检查
 
 ```bash
+# 本地模式全量检查（436 项本地后端 + 前端单测 + ESLint + Next 构建 + 安全/发布/小程序检查）
 npm run check
+
+# 云端多用户模式测试（租户隔离、BYOK 加密与 SSRF、协议适配器、共享缓存、异步量化 Worker）
+npm run setup:api:cloud
+npm run test:api:cloud
 ```
 
-离线 AI 投资上下文评测包含 20 个虚构案例，使用方式见 [评测指南](docs/ai-context-evaluation.md)。参与开发前请阅读 [贡献指南](CONTRIBUTING.md)；安全问题请按照 [安全策略](SECURITY.md) 私密报告。
+> 提示：运行 `npm run check` 前请确认本机 `8000` 端口无常驻 API 监听（账本安全测试会校验端口状态）；完整 Agent 环境可运行 `npm run test:api:agent`。离线 AI 上下文评测见 [评测指南](docs/ai-context-evaluation.md)，备份恢复演练见 [U02 备份恢复说明](优化/U02_备份恢复说明.md)。参与贡献请阅读 [贡献指南](CONTRIBUTING.md)，安全漏洞请按 [安全策略](SECURITY.md) 私密报告。
 
 ## 其他项目与研究原型
 
@@ -213,48 +247,39 @@ npm run check
 
 # Chicang Shouji + Quant Analysis
 
-> A local-first workspace for US stock and ETF research, portfolio journaling, strategy review, and AI-assisted analysis.
+> A dual-mode (local-first SQLite + self-hostable multi-user cloud & PWA) workspace for US stock and ETF research, portfolio journaling, multi-agent quantitative analysis, and trade review.
 
 [中文](#中文) | [English](#english)
 
-The desktop workspace combines portfolio status, market watchlists, trade records, an AI journal, and multi-role quantitative research. The repository also contains an in-development WeChat mini program and a standalone stock rotation backtest. It does not place trades. The main branch may differ from published releases.
+Chicang Shouji combines portfolio valuation, multi-market watchlists, trade logging, broker screenshot OCR, an AI research calendar, and multi-role quantitative analysis in one workspace. The repository defaults to zero-login local SQLite mode (`APP_MODE=local`) and also supports full multi-user cloud deployment (`APP_MODE=cloud`) via Docker Compose. It never places trades, and neither quantitative output nor AI responses constitute investment advice.
 
 ## Highlights
 
-- **One workspace:** portfolio overview, multi-market board, AI calendar, and multi-agent quantitative analysis.
-- **Reproducible first:** indicators and relative performance are calculated before non-deterministic AI interpretation.
-- **Decisions with history:** trades, daily advice, and follow-up conversations are organized in a browsable calendar.
-- **Local by default:** private runtime data and provider keys stay under the gitignored `storage/local/` directory.
-- **Resilient UI:** production market paths show real observations, timestamped real caches, or an explicit unavailable state; synthetic data is limited to explicit development/test injection.
+- **Single-repo dual mode (`APP_MODE=local` | `cloud`):** stays 100% local-first with SQLite by default, or deploys to cloud with Firebase Auth, PostgreSQL 16 tenant isolation (`user_id`), Redis shared market cache, ARQ background workers, and Caddy automatic HTTPS.
+- **Desktop, mobile & PWA:** responsive desktop sidebar and mobile 5-tab navigation + drawer, safe-area layout, standalone PWA manifest, touch-safe Lightweight Charts scrolling, and `>=44px` mobile touch targets.
+- **Secure multi-format BYOK:** cloud mode supports OpenAI-compatible, native Anthropic, and native Google Gemini providers with Fernet encryption at rest, masked-only API responses, DNS-level SSRF protection, log redaction, and per-scenario routing (`chat`, `vision`, `quant`, `quant_fast`).
+- **Quantitative Analysis v6 kernel:** computes reproducible risk metrics (annualized/20d volatility, max drawdown & recovery date, 1-day 95% VaR / Expected Shortfall, Sharpe / Sortino / Calmar, SPY Beta / correlation / R²), keyless point-in-time SEC EDGAR fundamentals fallback, bounded parallel analyst execution, invalidation triggers, data-gap caveats, and optional 5-trading-day reflections.
+- **Resilient market data:** production market paths return real observations, timestamped real caches, or an explicit unavailable state—never silent synthetic fallbacks.
 
 ## Product interface
 
-See the [screenshots above](#产品界面) for the current main-branch desktop interface. They use an isolated empty ledger and default watchlists; quotes are point-in-time public data.
+See the [screenshots above](#产品界面) for the desktop interface (captured with an isolated empty ledger and default watchlists; quotes are point-in-time public data).
 
 > [!WARNING]
 > This project is for research and journaling only. It never places trades, and its quantitative or AI-generated output is not investment advice.
 
-## Download
+## Local Packages & Cloud Self-Hosting
 
-Get the current candidate or a ready-to-run package from [GitHub Releases](https://github.com/maoqiu77/us-stock-dca-journal/releases). The current `v1.3.2-rc.1` candidate includes a [source archive](https://github.com/maoqiu77/us-stock-dca-journal/releases/download/v1.3.2-rc.1/stock-trading-platform-next-v1.3.2-rc.1.zip) for review and local development. It is not a one-click installer.
+- **Local desktop releases:** download ready-to-run Windows or macOS archives from [GitHub Releases](https://github.com/maoqiu77/us-stock-dca-journal/releases) (`启动股票交易平台.exe` / `启动股票交易平台.command`, served locally on <http://127.0.0.1:3000/>). Do not use GitHub's automatic `Source code (zip)` as an installer.
+- **Cloud multi-user Docker Compose:** copy `.env.cloud.example` to `.env.cloud`, configure your domain, PostgreSQL password, Fernet master key, and Firebase Auth credentials, and run `docker compose --env-file .env.cloud -f docker-compose.prod.yml up -d --build --wait`. See [deploy/README.md](deploy/README.md) for production networking, ordered Alembic migrations, and daily GCS backups (`deploy/backup_db.sh`).
 
-| Platform | v1.3.2 package |
-| --- | --- |
-| Windows x64 | `stock-trading-platform-next-v1.3.2-windows-x64.zip` |
-| macOS Apple Silicon | `stock-trading-platform-next-v1.3.2-macos-arm64.zip` |
-| macOS Intel | `stock-trading-platform-next-v1.3.2-macos-x64.zip` |
+## Privacy & Security Model
 
-Extract the archive, then open `启动股票交易平台.exe` on Windows or `启动股票交易平台.command` on macOS. Keep the terminal window open while using the app. The browser will open at <http://127.0.0.1:3000/>.
+Public synthetic examples live in `storage/templates/` and are never used as an automatic production fallback. Local runtime data lives in the gitignored `storage/local/` directory; cloud secrets live in the gitignored `.env.cloud` file.
 
-Do not use GitHub's automatically generated `Source code (zip)` archive unless you intend to set up a development environment.
+In cloud mode, all private tables are isolated by `user_id`, user API keys are encrypted with Fernet and redacted from logs, custom endpoints enforce public HTTPS + SSRF checks without following redirects, and broker screenshots are processed without persisting original images. Quant Analysis sends public market/fundamental/news data only and never sends balances, positions, or trade history.
 
-## Privacy model
-
-Public synthetic examples live in `storage/templates/` and are never an automatic production fallback. Accounts, positions, trades, AI conversations, provider keys, research reports, and local databases belong in `storage/local/` and must never be committed.
-
-Daily AI advice may send private investment context only after explicit confirmation. Quant Analysis sends public symbol, market, and news data only; it never sends balances, positions, cash, or trade history. Synthetic fixture data is not a production evidence source.
-
-## Development
+## Development & Verification
 
 Python 3.12+ and Node.js 24 are required.
 
@@ -265,8 +290,17 @@ npm run dev:api
 npm run dev:web
 ```
 
-`setup:api` requires `python3.12` and creates the environment used by `dev:api`. The optional journal Agent uses a separate environment; see [runtime setup](docs/implementation/ai-journal-agent/RUNTIME_PY312.md). The [mini program](docs/miniprogram/README.md) has not completed release acceptance. The [rotation backtest](stock_rotation_v1/README.md) is a separate research prototype.
+Run checks before opening a pull request:
 
-Run `npm run check` before submitting a pull request. See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for contribution, security, and attribution details.
+```bash
+# Local full suite (API, web, lint, production build, safety, release readiness, mini program)
+npm run check
+
+# Cloud multi-user suite (tenant isolation, BYOK security & adapters, shared cache, async quant)
+npm run setup:api:cloud
+npm run test:api:cloud
+```
+
+See [runtime setup](docs/implementation/ai-journal-agent/RUNTIME_PY312.md) for the optional journal Agent environment, [deploy/README.md](deploy/README.md) for Docker Compose operations, and [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for contribution, security, and attribution details.
 
 Licensed under the [Apache License 2.0](LICENSE).
